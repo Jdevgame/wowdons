@@ -1,0 +1,12 @@
+## Interface: 16001, 120000, 110207
+## Title: ZoneAdvisor
+## Notes: Small movable panel: tells whether your current zone is good for leveling your gathering professions and for questing at your level.
+## Author: Jdevgame
+## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
+## IconTexture: Interface\AddOns\ZoneAdvisor\icon
+## Version: 1.0.0
+## SavedVariables: ZoneAdvisorDB
+
+Data.lua
+ZoneAdvisor.lua
+VersionCheck.lua

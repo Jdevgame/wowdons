@@ -1,0 +1,325 @@
+local ADDON = ...
+local TITLE = "|cff33ccffZoneAdvisor|r"
+
+local COLORS = {
+    good = { 0.1, 0.8, 0.2 },
+    ok   = { 0.95, 0.78, 0.1 },
+    bad  = { 0.85, 0.15, 0.15 },
+    idle = { 0.45, 0.45, 0.45 },
+}
+local QUEST_ICON = "Interface\\GossipFrame\\AvailableQuestIcon"
+local ROW_W, ROW_H = 160, 22
+
+local db
+local frame
+local rows = {}
+
+---------------------------------------------------------------------
+-- helpers
+---------------------------------------------------------------------
+local function Faction()
+    local f = UnitFactionGroup and UnitFactionGroup("player")
+    if f == "Alliance" then return "A" elseif f == "Horde" then return "H" end
+end
+
+local function ZoneName(id)
+    local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id)
+    return (info and info.name) or (ZA_Zones[id] and ZA_Zones[id].name) or tostring(id)
+end
+
+local function AllowedFor(zone, fac)
+    return not zone.f or not fac or zone.f == fac
+end
+
+-- Current zone: walk up the map hierarchy until we hit a zone from our table
+local function CurrentZoneId()
+    if not (C_Map and C_Map.GetBestMapForUnit) then return nil end
+    local m = C_Map.GetBestMapForUnit("player")
+    local guard = 0
+    while m and m > 0 and guard < 8 do
+        if ZA_Zones[m] then return m end
+        local info = C_Map.GetMapInfo(m)
+        m = info and info.parentMapID
+        guard = guard + 1
+    end
+end
+
+local function Range(z) return ("%d-%d"):format(z.min, z.max) end
+
+---------------------------------------------------------------------
+-- Skinning: by mob level
+---------------------------------------------------------------------
+local function SkinReq(L)
+    if L <= 10 then return 1 elseif L < 20 then return (L - 10) * 10 else return L * 5 end
+end
+
+local function SkinBand(skill)
+    local hi = 1
+    for L = 1, 60 do if SkinReq(L) <= skill then hi = L end end
+    local lo = math.max(1, math.ceil(skill / 5) - 2)
+    if lo > hi then lo = hi end
+    return lo, hi
+end
+
+---------------------------------------------------------------------
+-- Evaluation. Each returns: state, status text, {zone ids}, header text
+---------------------------------------------------------------------
+local function SortByCenter(list, center)
+    table.sort(list, function(a, b)
+        local za, zb = ZA_Zones[a], ZA_Zones[b]
+        return math.abs((za.min + za.max) / 2 - center) < math.abs((zb.min + zb.max) / 2 - center)
+    end)
+end
+
+local function EvalGather(key, skill, zoneId)
+    local fac = Faction()
+    local list = {}
+    local header
+    if key == "skinning" then
+        local lo, hi = SkinBand(skill)
+        header = ("Mobs of level %d-%d"):format(lo, hi)
+        for id, z in pairs(ZA_Zones) do
+            if AllowedFor(z, fac) and z.min <= hi and z.max >= lo then list[#list + 1] = id end
+        end
+        SortByCenter(list, (lo + hi) / 2)
+    else
+        local brackets = ZA_Brackets[key] or {}
+        for _, b in ipairs(brackets) do
+            if skill >= b[1] and skill < b[2] then
+                header = ("Skill %d-%d"):format(b[1], b[2] - 1)
+                for _, id in ipairs(b[3]) do
+                    if ZA_Zones[id] and AllowedFor(ZA_Zones[id], fac) then list[#list + 1] = id end
+                end
+            end
+        end
+    end
+    if skill >= 300 then return "idle", "maxed", {}, "Skill is maxed" end
+    local here = false
+    for _, id in ipairs(list) do if id == zoneId then here = true end end
+    if here then return "good", "good zone", list, header end
+    if not zoneId then return "idle", "no zone", list, header end
+    return "bad", "wrong zone", list, header
+end
+
+local function EvalQuests(level, zoneId)
+    local fac = Faction()
+    local trivial = level - (GetQuestGreenRange and GetQuestGreenRange() or 7)
+    local function state(z)
+        if level >= z.min - 1 and level <= z.max then return "good" end
+        if level < z.min - 1 and level >= z.min - 3 then return "ok", "orange" end
+        if level < z.min - 3 then return "bad", "red" end
+        if z.max >= trivial then return "ok", "low reward" end
+        return "bad", "grey"
+    end
+    local list = {}
+    for id, z in pairs(ZA_Zones) do
+        if AllowedFor(z, fac) and state(z) == "good" then list[#list + 1] = id end
+    end
+    SortByCenter(list, level)
+    if #list == 0 then -- nothing matches: show the closest zones by level
+        local all = {}
+        for id, z in pairs(ZA_Zones) do if AllowedFor(z, fac) then all[#all + 1] = id end end
+        SortByCenter(all, level)
+        for i = 1, math.min(3, #all) do list[i] = all[i] end
+    end
+    if not zoneId then return "idle", "no zone", list, "Zones for your level" end
+    local st, why = state(ZA_Zones[zoneId])
+    local texts = { good = "good zone", ok = why or "so-so", bad = "quests " .. (why or "poor") }
+    return st, texts[st], list, "Zones for your level"
+end
+
+---------------------------------------------------------------------
+-- Detect the player's professions
+---------------------------------------------------------------------
+local function GetMyProfessions()
+    local out = {}
+    if not GetProfessions then return out end
+    local idx = { GetProfessions() }
+    for i = 1, 5 do
+        local p = idx[i]
+        if p then
+            local name, icon, rank, maxRank, _, _, skillLine = GetProfessionInfo(p)
+            local def = skillLine and ZA_Professions[skillLine]
+            if def then
+                out[#out + 1] = { key = def.key, name = name, icon = def.icon or icon, rank = rank or 0, maxRank = maxRank or 0 }
+            end
+        end
+    end
+    return out
+end
+
+---------------------------------------------------------------------
+-- UI
+---------------------------------------------------------------------
+local function NewRow(i)
+    local row = CreateFrame("Frame", nil, frame)
+    row:SetSize(ROW_W, ROW_H)
+    row:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6 - (i - 1) * (ROW_H + 3))
+    row:EnableMouse(true)
+
+    row.border = row:CreateTexture(nil, "BACKGROUND")
+    row.border:SetAllPoints()
+    row.inner = row:CreateTexture(nil, "BORDER")
+    row.inner:SetPoint("TOPLEFT", 2, -2)
+    row.inner:SetPoint("BOTTOMRIGHT", -2, 2)
+    row.inner:SetColorTexture(0.04, 0.04, 0.06, 0.92)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(16, 16)
+    row.icon:SetPoint("LEFT", 5, 0)
+    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    row.text:SetPoint("LEFT", row.icon, "RIGHT", 5, 0)
+    row.text:SetPoint("RIGHT", -4, 0)
+    row.text:SetJustifyH("LEFT")
+
+    -- let the frame be dragged by its rows too
+    row:RegisterForDrag("LeftButton")
+    row:SetScript("OnDragStart", function() if not db.locked then frame:StartMoving() end end)
+    row:SetScript("OnDragStop", function()
+        frame:StopMovingOrSizing()
+        local p, _, rp, x, y = frame:GetPoint()
+        db.point = { p, rp, x, y }
+    end)
+    row:SetScript("OnEnter", function(self)
+        if not self.tip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        self.tip(GameTooltip)
+        GameTooltip:Show()
+    end)
+    row:SetScript("OnLeave", GameTooltip_Hide)
+    return row
+end
+
+local function SetRow(i, state, icon, label, status, tipFn)
+    local row = rows[i] or NewRow(i)
+    rows[i] = row
+    local c = COLORS[state] or COLORS.idle
+    row.border:SetColorTexture(c[1], c[2], c[3], 1)
+    row.icon:SetTexture(icon)
+    row.text:SetText(label)
+    row.tip = tipFn
+    row:Show()
+end
+
+local function ZoneLines(tt, list, zoneId, limit)
+    for i = 1, math.min(#list, limit or 8) do
+        local id = list[i]
+        local z = ZA_Zones[id]
+        local here = (id == zoneId)
+        tt:AddLine(((here and "|cff33ff33> |r" or "  ") .. "%s |cff999999(%s)|r"):format(ZoneName(id), Range(z)), 1, 1, 1)
+    end
+    if #list > (limit or 8) then tt:AddLine(("  ...+%d"):format(#list - (limit or 8)), 0.6, 0.6, 0.6) end
+end
+
+local function Update()
+    if not frame or not db then return end
+    local zoneId = CurrentZoneId()
+    local level = UnitLevel("player") or 1
+    local shown = 0
+
+    for _, p in ipairs(GetMyProfessions()) do
+        local state, status, list, header = EvalGather(p.key, p.rank, zoneId)
+        shown = shown + 1
+        local label = ("%s %d"):format(p.name, p.rank)
+        SetRow(shown, state, p.icon, label, status, function(tt)
+            tt:AddLine(p.name .. " " .. p.rank .. "/" .. p.maxRank, 1, 0.82, 0)
+            tt:AddLine(status, COLORS[state][1], COLORS[state][2], COLORS[state][3])
+            if header then tt:AddLine(header, 0.7, 0.7, 0.7) end
+            if #list > 0 then
+                tt:AddLine(" ")
+                tt:AddLine("Good zones for this skill:", 0.2, 0.8, 1)
+                ZoneLines(tt, list, zoneId, 9)
+            end
+            if p.rank >= p.maxRank and p.maxRank < 300 then
+                tt:AddLine(" ")
+                tt:AddLine("Skill is at its cap - train the next rank.", 1, 0.5, 0.2)
+            end
+        end)
+    end
+
+    local state, status, list, header = EvalQuests(level, zoneId)
+    shown = shown + 1
+    SetRow(shown, state, QUEST_ICON, ("Quests (lvl %d)"):format(level), status, function(tt)
+        tt:AddLine("Questing at level " .. level, 1, 0.82, 0)
+        tt:AddLine(status, COLORS[state][1], COLORS[state][2], COLORS[state][3])
+        if zoneId then tt:AddLine(ZoneName(zoneId) .. " (" .. Range(ZA_Zones[zoneId]) .. ")", 0.7, 0.7, 0.7) end
+        if #list > 0 and state ~= "good" then
+            tt:AddLine(" ")
+            tt:AddLine(header .. ":", 0.2, 0.8, 1)
+            ZoneLines(tt, list, zoneId, 6)
+        end
+    end)
+
+    for i = shown + 1, #rows do rows[i]:Hide() end
+    frame:SetSize(ROW_W + 12, 12 + shown * (ROW_H + 3) - 3)
+end
+
+local function CreateFrameUI()
+    frame = CreateFrame("Frame", "ZoneAdvisorFrame", UIParent, "BackdropTemplate")
+    frame:SetSize(ROW_W + 12, 40)
+    frame:SetMovable(true)
+    frame:SetClampedToScreen(true)
+    frame:SetFrameStrata("MEDIUM")
+    if frame.SetBackdrop then
+        frame:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", tile = true, tileSize = 16 })
+        frame:SetBackdropColor(0, 0, 0, 0.35)
+    end
+    local p = db.point
+    if p then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else frame:SetPoint("CENTER", UIParent, "CENTER", -350, 150) end
+    frame:SetShown(db.shown ~= false)
+end
+
+---------------------------------------------------------------------
+-- events and commands
+---------------------------------------------------------------------
+local pending = false
+local function QueueUpdate()
+    if pending then return end
+    pending = true
+    C_Timer.After(0.3, function()
+        pending = false
+        local ok, err = pcall(Update)
+        if not ok and db and db.debug then print(TITLE, "error:", err) end
+    end)
+end
+
+local ev = CreateFrame("Frame")
+ev:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 ~= ADDON then return end
+        ZoneAdvisorDB = ZoneAdvisorDB or {}
+        db = ZoneAdvisorDB
+        CreateFrameUI()
+        C_Timer.NewTicker(5, QueueUpdate)
+        QueueUpdate()
+    elseif db then
+        QueueUpdate()
+    end
+end)
+for _, e in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED",
+                     "ZONE_CHANGED_INDOORS", "SKILL_LINES_CHANGED", "PLAYER_LEVEL_UP", "TRADE_SKILL_LIST_UPDATE" }) do
+    pcall(ev.RegisterEvent, ev, e)
+end
+
+SLASH_ZONEADVISOR1 = "/za"
+SLASH_ZONEADVISOR2 = "/zoneadvisor"
+SlashCmdList["ZONEADVISOR"] = function(msg)
+    msg = (msg or ""):lower():match("^%s*(%S*)") or ""
+    if not db then return end
+    if msg == "lock" or msg == "unlock" then
+        db.locked = (msg == "lock")
+        print(TITLE, db.locked and "locked" or "unlocked (drag to move)")
+    elseif msg == "reset" then
+        db.point = nil
+        frame:ClearAllPoints()
+        frame:SetPoint("CENTER", UIParent, "CENTER", -350, 150)
+    elseif msg == "debug" then
+        db.debug = not db.debug
+        local z = CurrentZoneId()
+        print(TITLE, "debug", db.debug and "on" or "off", "| map:", C_Map.GetBestMapForUnit("player"),
+              "| zone:", z and ZoneName(z) or "not in table")
+        for _, p in ipairs(GetMyProfessions()) do print("  profession:", p.key, p.name, p.rank .. "/" .. p.maxRank) end
+    else
+        db.shown = not (frame:IsShown())
+        frame:SetShown(db.shown)
+    end
+end
