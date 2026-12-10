@@ -8,7 +8,7 @@ local COLORS = {
     idle = { 0.45, 0.45, 0.45 },
 }
 local QUEST_ICON = "Interface\\GossipFrame\\AvailableQuestIcon"
-local ROW_W, ROW_H = 160, 22
+local ROW_W, ROW_H = 220, 32
 
 local db
 local frame
@@ -152,27 +152,61 @@ end
 ---------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------
+local FLAT = "Interface\\Buttons\\WHITE8X8"
+local HEADER_H = 32
+local ADDON_ICON = "Interface\\AddOns\\ZoneAdvisor\\icon"
+
 local function NewRow(i)
     local row = CreateFrame("Frame", nil, frame)
     row:SetSize(ROW_W, ROW_H)
-    row:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -6 - (i - 1) * (ROW_H + 3))
+    row:SetPoint("TOPLEFT", frame, "TOPLEFT", 6, -(HEADER_H + 6) - (i - 1) * (ROW_H + 4))
     row:EnableMouse(true)
 
-    row.border = row:CreateTexture(nil, "BACKGROUND")
-    row.border:SetAllPoints()
-    row.inner = row:CreateTexture(nil, "BORDER")
-    row.inner:SetPoint("TOPLEFT", 2, -2)
-    row.inner:SetPoint("BOTTOMRIGHT", -2, 2)
-    row.inner:SetColorTexture(0.04, 0.04, 0.06, 0.92)
-    row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(16, 16)
-    row.icon:SetPoint("LEFT", 5, 0)
-    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    row.text:SetPoint("LEFT", row.icon, "RIGHT", 5, 0)
-    row.text:SetPoint("RIGHT", -4, 0)
-    row.text:SetJustifyH("LEFT")
+    row.bg = row:CreateTexture(nil, "BACKGROUND")
+    row.bg:SetAllPoints()
+    row.bg:SetColorTexture(0.10, 0.11, 0.15, 0.95)
 
-    -- let the frame be dragged by its rows too
+    row.stripe = row:CreateTexture(nil, "BORDER")
+    row.stripe:SetPoint("TOPLEFT")
+    row.stripe:SetPoint("BOTTOMLEFT")
+    row.stripe:SetWidth(4)
+
+    row.glow = row:CreateTexture(nil, "BORDER")
+    row.glow:SetPoint("TOPLEFT", 4, 0)
+    row.glow:SetPoint("BOTTOMRIGHT")
+    row.glow:SetColorTexture(1, 1, 1, 0.05)
+
+    row.hover = row:CreateTexture(nil, "HIGHLIGHT")
+    row.hover:SetAllPoints()
+    row.hover:SetColorTexture(1, 1, 1, 0.07)
+
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(20, 20)
+    row.icon:SetPoint("LEFT", 11, 2)
+    row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 7, 1)
+    row.name:SetJustifyH("LEFT")
+
+    row.status = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    row.status:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -1)
+    row.status:SetJustifyH("LEFT")
+
+    row.value = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    row.value:SetPoint("RIGHT", -8, 3)
+    row.value:SetJustifyH("RIGHT")
+
+    row.barBg = row:CreateTexture(nil, "ARTWORK")
+    row.barBg:SetPoint("BOTTOMLEFT", 4, 0)
+    row.barBg:SetPoint("BOTTOMRIGHT", 0, 0)
+    row.barBg:SetHeight(3)
+    row.barBg:SetColorTexture(0, 0, 0, 0.6)
+    row.bar = row:CreateTexture(nil, "OVERLAY")
+    row.bar:SetPoint("BOTTOMLEFT", 4, 0)
+    row.bar:SetHeight(3)
+
+    -- drag the whole panel by its rows
     row:RegisterForDrag("LeftButton")
     row:SetScript("OnDragStart", function() if not db.locked then frame:StartMoving() end end)
     row:SetScript("OnDragStop", function()
@@ -190,13 +224,26 @@ local function NewRow(i)
     return row
 end
 
-local function SetRow(i, state, icon, label, status, tipFn)
+local STATE_TEXT = { good = "Great place", ok = "Acceptable", bad = "Move on", idle = "" }
+
+local function SetRow(i, state, icon, name, status, value, frac, tipFn)
     local row = rows[i] or NewRow(i)
     rows[i] = row
     local c = COLORS[state] or COLORS.idle
-    row.border:SetColorTexture(c[1], c[2], c[3], 1)
+    row.stripe:SetColorTexture(c[1], c[2], c[3], 1)
+    row.glow:SetColorTexture(c[1], c[2], c[3], state == "good" and 0.14 or 0.06)
+    row.bar:SetColorTexture(c[1], c[2], c[3], 1)
+    row.status:SetTextColor(c[1] + 0.15, c[2] + 0.15, c[3] + 0.15)
     row.icon:SetTexture(icon)
-    row.text:SetText(label)
+    row.icon:SetDesaturated(state == "idle")
+    row.name:SetText(name)
+    row.status:SetText(status)
+    row.value:SetText(value or "")
+    row.value:SetTextColor(c[1] + 0.2, c[2] + 0.2, c[3] + 0.2)
+    row.name:SetWidth(ROW_W - 90)
+    local w = (ROW_W - 4) * math.max(0, math.min(1, frac or 0))
+    row.bar:SetWidth(math.max(0.01, w))
+    row.bar:SetShown(w > 0)
     row.tip = tipFn
     row:Show()
 end
@@ -217,6 +264,15 @@ local function Update()
     local level = UnitLevel("player") or 1
     local shown = 0
 
+    -- header: where you are
+    if zoneId then
+        frame.zone:SetText(ZoneName(zoneId))
+        frame.range:SetText("lvl " .. Range(ZA_Zones[zoneId]))
+    else
+        frame.zone:SetText((GetZoneText and GetZoneText() ~= "" and GetZoneText()) or "Unknown zone")
+        frame.range:SetText("")
+    end
+
     for _, p in ipairs(GetMyProfessions()) do
         local state, status, list, header
         if p.zoneless then
@@ -225,11 +281,12 @@ local function Update()
             state, status, list, header = EvalGather(p.key, p.rank, zoneId)
         end
         shown = shown + 1
-        local label = ("%s %d"):format(p.name, p.rank)
-        SetRow(shown, state, p.icon, label, status, function(tt)
+        local frac = (p.maxRank and p.maxRank > 0) and (p.rank / p.maxRank) or 0
+        local text = (state == "good" and "good zone") or status
+        SetRow(shown, state, p.icon, p.name, text, ("%d/%d"):format(p.rank, p.maxRank), frac, function(tt)
             tt:AddLine(p.name .. " " .. p.rank .. "/" .. p.maxRank, 1, 0.82, 0)
             tt:AddLine(status, COLORS[state][1], COLORS[state][2], COLORS[state][3])
-            if header then tt:AddLine(header, 0.7, 0.7, 0.7) end
+            if header then tt:AddLine(header, 0.7, 0.7, 0.7, true) end
             if #list > 0 then
                 tt:AddLine(" ")
                 tt:AddLine("Good zones for this skill:", 0.2, 0.8, 1)
@@ -244,10 +301,13 @@ local function Update()
 
     local state, status, list, header = EvalQuests(level, zoneId)
     shown = shown + 1
-    SetRow(shown, state, QUEST_ICON, ("Quests (lvl %d)"):format(level), status, function(tt)
+    local xp, xpMax = UnitXP and UnitXP("player") or 0, UnitXPMax and UnitXPMax("player") or 0
+    local xpFrac = (xpMax and xpMax > 0) and (xp / xpMax) or 0
+    SetRow(shown, state, QUEST_ICON, "Quests", status, "lvl " .. level, xpFrac, function(tt)
         tt:AddLine("Questing at level " .. level, 1, 0.82, 0)
         tt:AddLine(status, COLORS[state][1], COLORS[state][2], COLORS[state][3])
         if zoneId then tt:AddLine(ZoneName(zoneId) .. " (" .. Range(ZA_Zones[zoneId]) .. ")", 0.7, 0.7, 0.7) end
+        if xpMax and xpMax > 0 then tt:AddLine(("XP: %d%% to next level"):format(xpFrac * 100), 0.6, 0.6, 1) end
         if #list > 0 and state ~= "good" then
             tt:AddLine(" ")
             tt:AddLine(header .. ":", 0.2, 0.8, 1)
@@ -256,19 +316,48 @@ local function Update()
     end)
 
     for i = shown + 1, #rows do rows[i]:Hide() end
-    frame:SetSize(ROW_W + 12, 12 + shown * (ROW_H + 3) - 3)
+    frame:SetSize(ROW_W + 12, HEADER_H + 10 + shown * (ROW_H + 4))
 end
 
 local function CreateFrameUI()
     frame = CreateFrame("Frame", "ZoneAdvisorFrame", UIParent, "BackdropTemplate")
-    frame:SetSize(ROW_W + 12, 40)
+    frame:SetSize(ROW_W + 12, 60)
     frame:SetMovable(true)
     frame:SetClampedToScreen(true)
     frame:SetFrameStrata("MEDIUM")
     if frame.SetBackdrop then
-        frame:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", tile = true, tileSize = 16 })
-        frame:SetBackdropColor(0, 0, 0, 0.35)
+        frame:SetBackdrop({ bgFile = FLAT, edgeFile = FLAT, edgeSize = 1 })
+        frame:SetBackdropColor(0.04, 0.05, 0.08, 0.92)
+        frame:SetBackdropBorderColor(0.30, 0.38, 0.55, 1)
     end
+
+    -- header
+    local logo = frame:CreateTexture(nil, "ARTWORK")
+    logo:SetSize(22, 22)
+    logo:SetPoint("TOPLEFT", 7, -5)
+    logo:SetTexture(ADDON_ICON)
+    frame.zone = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    frame.zone:SetPoint("TOPLEFT", logo, "TOPRIGHT", 6, 0)
+    frame.zone:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
+    frame.zone:SetJustifyH("LEFT")
+    frame.range = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    frame.range:SetPoint("TOPLEFT", frame.zone, "BOTTOMLEFT", 0, -1)
+    local line = frame:CreateTexture(nil, "ARTWORK")
+    line:SetPoint("TOPLEFT", 6, -(HEADER_H + 1))
+    line:SetPoint("TOPRIGHT", -6, -(HEADER_H + 1))
+    line:SetHeight(1)
+    line:SetColorTexture(0.30, 0.38, 0.55, 0.8)
+
+    -- drag by the header too
+    frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local p, _, rp, x, y = self:GetPoint()
+        db.point = { p, rp, x, y }
+    end)
+
     local p = db.point
     if p then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else frame:SetPoint("CENTER", UIParent, "CENTER", -350, 150) end
     frame:SetShown(db.shown ~= false)

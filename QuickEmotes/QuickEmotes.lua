@@ -3,9 +3,16 @@ local ADDON_NAME = ...
 
 local MAX_SLOTS  = 9
 local COLS       = 3
-local BTN_W, BTN_H = 90, 24
-local PAD, EDGE  = 4, 6
-local TITLE_H    = 14
+local BTN_W, BTN_H = 106, 28
+local PAD, EDGE  = 5, 7
+local TITLE_H    = 22
+local FLAT = "Interface\\Buttons\\WHITE8X8"
+-- one accent colour per button slot
+local ACCENTS = {
+  { 0.30, 0.65, 1.00 }, { 0.35, 0.85, 0.45 }, { 0.95, 0.75, 0.25 },
+  { 0.90, 0.40, 0.60 }, { 0.65, 0.50, 0.95 }, { 0.30, 0.85, 0.80 },
+  { 0.95, 0.55, 0.25 }, { 0.55, 0.80, 0.95 }, { 0.85, 0.35, 0.35 },
+}
 local MACRO_MAX  = 1023
 
 local DEFAULTS = {
@@ -82,8 +89,132 @@ local function Accentize(text)
   return (t:gsub("{m}", function() return m end):gsub("{p}", function() return p end))
 end
 
+---------------------------------------------------------------------------
+-- Random Emotion: a fitting emote is picked from the meaning of the text on every click
+---------------------------------------------------------------------------
+local CHAT_CMDS = {
+  "/s", "/say", "/y", "/yell", "/p", "/party", "/g", "/guild", "/raid", "/ra", "/i", "/instance",
+  "/o", "/officer", "/w", "/whisper", "/r", "/reply", "/t", "/tell",
+}
+
+local emoteSet
+local function EmoteSet()
+  if emoteSet then return emoteSet end
+  emoteSet = {}
+  -- every slash command the game knows for emotes (EMOTE12_CMD1 = "/wave", ...)
+  for i = 1, 1000 do
+    for j = 1, 6 do
+      local c = _G["EMOTE" .. i .. "_CMD" .. j]
+      if type(c) == "string" then emoteSet[c:lower()] = true end
+    end
+  end
+  for _, c in ipairs(CHAT_CMDS) do emoteSet[c] = nil end
+  return emoteSet
+end
+
+local function IsEmoteCmd(cmd)
+  cmd = cmd:lower()
+  return cmd == "/e" or cmd == "/emote" or cmd == "/me" or EmoteSet()[cmd] == true
+end
+
+-- first emote command found in a macro text, or nil
+local function FindEmote(text)
+  for raw in ((text or "") .. "\n"):gmatch("(.-)\r?\n") do
+    local cmd = raw:match("^%s*(/%S+)")
+    if cmd and IsEmoteCmd(cmd) then return cmd end
+  end
+end
+
+local function StripEmotes(text)
+  local kept = {}
+  for raw in ((text or "") .. "\n"):gmatch("(.-)\r?\n") do
+    local cmd = raw:match("^%s*(/%S+)")
+    if not (cmd and IsEmoteCmd(cmd)) then kept[#kept + 1] = raw end
+  end
+  while #kept > 0 and kept[#kept] == "" do kept[#kept] = nil end
+  return table.concat(kept, "\n")
+end
+
+-- keyword rules, first match wins; candidates are filtered against the game's real emote list
+local EMOTE_RULES = {
+  { { "thank", "thanks", "thx", "ty", "cheers", "grateful" }, { "thank", "bow", "smile", "salute" } },
+  { { "welcome", "np", "no problem", "anytime" }, { "welcome", "bow", "smile", "nod" } },
+  { { "sorry", "apologize", "apologies", "my bad", "oops", "pardon" }, { "sorry", "shrug", "cringe", "bow" } },
+  { { "bye", "goodbye", "farewell", "see you", "see ya", "cya", "later", "gtg", "good night", "gn" }, { "bye", "wave", "salute", "bow" } },
+  { { "hi", "hello", "hey", "heya", "greetings", "howdy", "yo", "sup", "good morning", "good evening", "hail", "well met" }, { "wave", "hello", "greet", "salute", "bow" } },
+  { { "congrats", "congratulations", "gj", "good job", "well done", "nice", "great", "awesome", "grats", "bravo" }, { "cheer", "clap", "applaud", "bow", "salute" } },
+  { { "lol", "haha", "hehe", "funny", "joke", "lmao", "rofl" }, { "laugh", "lol", "chuckle", "giggle", "cackle" } },
+  { { "heal", "healer", "healme" }, { "healme", "beg", "point" } },
+  { { "mana", "oom", "drink" }, { "oom", "thirsty", "drink" } },
+  { { "please", "plz", "pls", "help", "mercy" }, { "beg", "plead", "cower" } },
+  { { "run", "flee", "retreat", "danger", "careful", "watch out", "behind you" }, { "flee", "cower", "point", "fear" } },
+  { { "attack", "charge", "fight", "pull", "ready", "go", "lets go", "let's go", "战" }, { "charge", "roar", "flex", "cheer" } },
+  { { "follow", "come", "over here", "this way" }, { "beckon", "follow", "point", "wave" } },
+  { { "wait", "stop", "hold", "hold on", "one moment", "brb" }, { "stop", "wait", "point", "bow" } },
+  { { "love", "kiss", "darling", "sweetheart", "cutie", "<3" }, { "flirt", "kiss", "blush", "love" } },
+  { { "sleep", "tired", "night", "bed", "yawn" }, { "sleep", "yawn" } },
+  { { "hungry", "food", "eat", "dinner", "lunch" }, { "hungry", "eat", "chew" } },
+  { { "sad", "cry", "miss you", "alone" }, { "cry", "sigh", "sob" } },
+  { { "angry", "mad", "damn", "stupid", "idiot", "annoying" }, { "angry", "glare", "growl", "rude" } },
+  { { "yes", "yeah", "yep", "ok", "okay", "sure", "agreed", "alright", "right" }, { "nod", "yes", "thumbsup", "smile" } },
+  { { "no", "nope", "never", "disagree", "refuse" }, { "no", "shake", "frown" } },
+  { { "what", "why", "how", "who", "where", "huh", "confused", "?" }, { "puzzled", "shrug", "confused", "ponder" } },
+  { { "dance", "party", "celebrate", "victory", "win", "won" }, { "dance", "cheer", "victory", "clap" } },
+}
+local DEFAULT_EMOTES = { "smile", "nod", "wave", "grin", "bow" }
+
+local function HasWord(text, word)
+  if word == "?" or word == "<3" then return text:find(word, 1, true) ~= nil end
+  return text:find("%f[%w]" .. word:gsub("[%-%.%+%[%]%(%)%$%^%%%?%*]", "%%%0") .. "%f[%W]") ~= nil
+end
+
+local lastEmote = {}
+local function PickEmote(msg, slot)
+  local valid = EmoteSet()
+  local text = " " .. (msg or ""):lower() .. " "
+  local candidates
+  for _, rule in ipairs(EMOTE_RULES) do
+    for _, w in ipairs(rule[1]) do
+      if HasWord(text, w) then candidates = rule[2]; break end
+    end
+    if candidates then break end
+  end
+  local pool = {}
+  for _, e in ipairs(candidates or DEFAULT_EMOTES) do
+    if valid["/" .. e] then pool[#pool + 1] = e end
+  end
+  if #pool == 0 and candidates then
+    for _, e in ipairs(DEFAULT_EMOTES) do if valid["/" .. e] then pool[#pool + 1] = e end end
+  end
+  if #pool == 0 then return nil end
+  local pick = pool[math.random(#pool)]
+  if #pool > 1 and pick == lastEmote[slot] then -- avoid repeating the same emote twice in a row
+    pick = pool[(table.concat(pool, ","):find(pick, 1, true) or 1) % #pool + 1]
+  end
+  lastEmote[slot] = pick
+  return pick
+end
+
+local function ApplyRandomEmote(macro, slot)
+  local kept, msgs = {}, {}
+  for raw in ((macro or "") .. "\n"):gmatch("(.-)\r?\n") do
+    local cmd, msg = raw:match("^%s*(/%S+)%s*(.-)%s*$")
+    if cmd and IsEmoteCmd(cmd) then
+      -- the user's own emote is replaced
+    else
+      kept[#kept + 1] = raw
+      if cmd and msg and msg ~= "" then msgs[#msgs + 1] = msg end
+    end
+  end
+  while #kept > 0 and kept[#kept] == "" do kept[#kept] = nil end
+  local e = PickEmote(table.concat(msgs, " ") .. " " .. (slot.name or ""), slot)
+  if e then table.insert(kept, 1, "/" .. e) end
+  return table.concat(kept, "\n")
+end
+
 -- Rewrites "/s ..." and "/say ..." lines of a macro; everything else is left as is.
-local function BuildMacro(macro)
+local function BuildMacro(macro, slot)
+  if slot and slot.random then macro = ApplyRandomEmote(macro, slot) end
   if not db.accentOn then return macro end
   local out = {}
   for raw in (macro .. "\n"):gmatch("(.-)\r?\n") do
@@ -130,6 +261,7 @@ local function ApplyButtons()
 
   local titleH = db.locked and 0 or TITLE_H
   panelTitle:SetShown(not db.locked)
+  panel.logo:SetShown(not db.locked)
 
   for i = 1, MAX_SLOTS do
     local b, s = buttons[i], active[i]
@@ -139,9 +271,13 @@ local function ApplyButtons()
       b:ClearAllPoints()
       b:SetPoint("TOPLEFT", panel, "TOPLEFT",
         EDGE + col * (BTN_W + PAD), -(EDGE + titleH + row * (BTN_H + PAD)))
-      b:SetText(s.name)
+      b.label:SetText(s.name)
+      local ac = ACCENTS[(i - 1) % #ACCENTS + 1]
+      b.stripe:SetColorTexture(ac[1], ac[2], ac[3], 1)
+      b.glow:SetColorTexture(ac[1], ac[2], ac[3], 0.10)
+      b.dot:SetShown(s.random and true or false)
       b:SetAttribute("type", "macro")
-      b:SetAttribute("macrotext", BuildMacro(s.macro))
+      b:SetAttribute("macrotext", BuildMacro(s.macro, s))
       b.slot = s
       b:Show()
     else
@@ -165,14 +301,9 @@ end
 
 local function CreatePanel()
   panel = CreateFrame("Frame", "QuickEmotesPanel", UIParent, "BackdropTemplate")
-  panel:SetBackdrop({
-    bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-    edgeSize = 12,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 },
-  })
-  panel:SetBackdropColor(0, 0, 0, 0.55)
-  panel:SetBackdropBorderColor(0.6, 0.6, 0.6, 0.8)
+  panel:SetBackdrop({ bgFile = FLAT, edgeFile = FLAT, edgeSize = 1 })
+  panel:SetBackdropColor(0.04, 0.05, 0.08, 0.90)
+  panel:SetBackdropBorderColor(0.30, 0.38, 0.55, 1)
   panel:SetClampedToScreen(true)
   panel:SetMovable(true)
   panel:EnableMouse(true)
@@ -186,25 +317,50 @@ local function CreatePanel()
   end)
 
   panelTitle = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  panelTitle:SetPoint("TOP", panel, "TOP", 0, -EDGE + 1)
-  panelTitle:SetText("Quick Emotes (drag me)")
+  panelTitle:SetPoint("TOPLEFT", panel, "TOPLEFT", EDGE + 20, -EDGE + 1)
+  panelTitle:SetText("Quick Emotes")
+  panel.logo = panel:CreateTexture(nil, "ARTWORK")
+  panel.logo:SetSize(16, 16)
+  panel.logo:SetPoint("TOPLEFT", panel, "TOPLEFT", EDGE, -EDGE + 3)
+  panel.logo:SetTexture("Interface\\AddOns\\QuickEmotes\\icon")
 
   for i = 1, MAX_SLOTS do
-    local b = CreateFrame("Button", "QuickEmotesButton" .. i, panel,
-      "SecureActionButtonTemplate, UIPanelButtonTemplate")
+    local b = CreateFrame("Button", "QuickEmotesButton" .. i, panel, "SecureActionButtonTemplate")
     b:SetSize(BTN_W, BTN_H)
     -- Secure action buttons fire on up or down depending on the ActionButtonUseKeyDown CVar.
     b:RegisterForClicks("AnyUp", "AnyDown")
-    local fs = b:GetFontString()
-    if fs then
-      fs:SetWidth(BTN_W - 10)
-      fs:SetWordWrap(false)
-    end
+
+    -- flat "glass" look: dark base, coloured stripe, soft glow, hover/press feedback
+    b.bg = b:CreateTexture(nil, "BACKGROUND")
+    b.bg:SetAllPoints()
+    b.bg:SetColorTexture(0.11, 0.12, 0.17, 1)
+    b.glow = b:CreateTexture(nil, "BORDER")
+    b.glow:SetPoint("TOPLEFT", 3, 0)
+    b.glow:SetPoint("BOTTOMRIGHT")
+    b.stripe = b:CreateTexture(nil, "BORDER")
+    b.stripe:SetPoint("TOPLEFT")
+    b.stripe:SetPoint("BOTTOMLEFT")
+    b.stripe:SetWidth(3)
+    b.hover = b:CreateTexture(nil, "HIGHLIGHT")
+    b.hover:SetAllPoints()
+    b.hover:SetColorTexture(1, 1, 1, 0.10)
+    b.dot = b:CreateTexture(nil, "OVERLAY")   -- green dot = Random Emotion is on
+    b.dot:SetSize(5, 5)
+    b.dot:SetPoint("TOPRIGHT", -3, -3)
+    b.dot:SetColorTexture(0.3, 0.95, 0.5, 1)
+    b.dot:Hide()
+    b.label = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.label:SetPoint("LEFT", 9, 0)
+    b.label:SetPoint("RIGHT", -8, 0)
+    b.label:SetJustifyH("LEFT")
+    b.label:SetWordWrap(false)
+    b:HookScript("OnMouseDown", function(self) self.bg:SetColorTexture(0.05, 0.06, 0.09, 1) end)
+    b:HookScript("OnMouseUp", function(self) self.bg:SetColorTexture(0.11, 0.12, 0.17, 1) end)
     -- Re-roll the racial phrase on every click (attributes can't change in combat,
     -- so in combat the last rolled phrase is reused).
     b:SetScript("PreClick", function(self)
-      if self.slot and db.accentOn and not InCombatLockdown() then
-        self:SetAttribute("macrotext", BuildMacro(self.slot.macro))
+      if self.slot and (db.accentOn or self.slot.random) and not InCombatLockdown() then
+        self:SetAttribute("macrotext", BuildMacro(self.slot.macro, self.slot))
       end
     end)
     b:SetScript("OnEnter", function(self)
@@ -212,6 +368,7 @@ local function CreatePanel()
       GameTooltip:SetOwner(self, "ANCHOR_TOP")
       GameTooltip:AddLine(self.slot.name, 1, 1, 1)
       GameTooltip:AddLine(self.slot.macro, 0.8, 0.8, 0.8, true)
+      if self.slot.random then GameTooltip:AddLine("Random Emotion: a new fitting emote each click", 0.3, 0.9, 0.5, true) end
       GameTooltip:Show()
     end)
     b:SetScript("OnLeave", GameTooltip_Hide)
@@ -267,6 +424,7 @@ local function LoadConfigFields()
     local s = db.slots[i] or {}
     config.rows[i].name:SetText(s.name or "")
     config.rows[i].macro:SetText(s.macro or "")
+    config.rows[i].random:SetChecked(s.random and true or false)
   end
   config.lock:SetChecked(db.locked)
 
@@ -279,11 +437,62 @@ local function LoadConfigFields()
   end)
 end
 
+---------------------------------------------------------------------------
+-- Random Emotion override question
+---------------------------------------------------------------------------
+StaticPopupDialogs["QUICKEMOTES_OVERRIDE_EMOTE"] = {
+  text = "This slot already has an emote (%s).\nRandom Emotion picks a different fitting emote on every click and would REPLACE yours.\n\nOverride it?",
+  button1 = YES,
+  button2 = NO,
+  timeout = 0,
+  whileDead = true,
+  hideOnEscape = true,
+  preferredIndex = 3,
+  OnAccept = function(self, data)
+    data = data or self.data
+    if not data then return end
+    data.row.macro:SetText(StripEmotes(data.row.macro:GetText()))
+    data.row.random:SetChecked(true)
+    if data.after then data.after() end
+  end,
+  OnCancel = function(self, data)
+    data = data or self.data
+    if not data then return end
+    data.row.random:SetChecked(false) -- stays disabled
+    if data.after then data.after() end
+  end,
+}
+
+local function AskOverride(row, after)
+  local found = FindEmote(row.macro:GetText())
+  if not found then
+    if after then after() end
+    return
+  end
+  StaticPopup_Show("QUICKEMOTES_OVERRIDE_EMOTE", found, nil, { row = row, after = after })
+end
+
+-- Before saving: every slot with Random Emotion on must not also contain a manual emote.
+local function ResolveConflicts(i, done)
+  if i > MAX_SLOTS then return done() end
+  local row = config.rows[i]
+  if row.random:GetChecked() and FindEmote(row.macro:GetText()) then
+    AskOverride(row, function() ResolveConflicts(i + 1, done) end)
+  else
+    ResolveConflicts(i + 1, done)
+  end
+end
+
+local DoSaveConfigFields
 local function SaveConfigFields()
+  ResolveConflicts(1, DoSaveConfigFields)
+end
+
+DoSaveConfigFields = function()
   for i = 1, MAX_SLOTS do
     local name = strtrim(config.rows[i].name:GetText() or "")
     local macro = strtrim(config.rows[i].macro:GetText() or "")
-    db.slots[i] = { name = name, macro = macro }
+    db.slots[i] = { name = name, macro = macro, random = config.rows[i].random:GetChecked() and true or nil }
   end
   db.locked = config.lock:GetChecked() and true or false
 
@@ -306,12 +515,9 @@ local function CreateConfig()
   config:SetSize(560, 70 + MAX_SLOTS * ROW_H + 140)
   config:SetPoint("CENTER")
   config:SetFrameStrata("DIALOG")
-  config:SetBackdrop({
-    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-    tile = true, tileSize = 32, edgeSize = 32,
-    insets = { left = 11, right = 12, top = 12, bottom = 11 },
-  })
+  config:SetBackdrop({ bgFile = FLAT, edgeFile = FLAT, edgeSize = 1 })
+  config:SetBackdropColor(0.05, 0.06, 0.09, 0.97)
+  config:SetBackdropBorderColor(0.30, 0.38, 0.55, 1)
   config:SetMovable(true)
   config:EnableMouse(true)
   config:RegisterForDrag("LeftButton")
@@ -322,8 +528,17 @@ local function CreateConfig()
   tinsert(UISpecialFrames, "QuickEmotesConfig") -- Esc closes it
 
   local title = config:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-  title:SetPoint("TOP", 0, -18)
+  title:SetPoint("TOP", 0, -14)
   title:SetText("Quick Emotes")
+  local cfgLogo = config:CreateTexture(nil, "ARTWORK")
+  cfgLogo:SetSize(26, 26)
+  cfgLogo:SetPoint("RIGHT", title, "LEFT", -8, 0)
+  cfgLogo:SetTexture("Interface\\AddOns\\QuickEmotes\\icon")
+  local cfgLine = config:CreateTexture(nil, "ARTWORK")
+  cfgLine:SetPoint("TOPLEFT", 12, -42)
+  cfgLine:SetPoint("TOPRIGHT", -12, -42)
+  cfgLine:SetHeight(1)
+  cfgLine:SetColorTexture(0.30, 0.38, 0.55, 0.8)
 
   local close = CreateFrame("Button", nil, config, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", -6, -6)
@@ -371,7 +586,34 @@ local function CreateConfig()
     end)
     clear:SetScript("OnLeave", GameTooltip_Hide)
 
-    config.rows[i] = { name = name, macro = macro }
+    local random = CreateFrame("CheckButton", nil, config, "UICheckButtonTemplate")
+    random:SetSize(22, 22)
+    random:SetPoint("TOPLEFT", 76, y - 22)
+    local randomText = config:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    randomText:SetPoint("LEFT", random, "RIGHT", 0, 0)
+    randomText:SetText("Random Emotion")
+    local row = { name = name, macro = macro, random = random }
+    random:SetScript("OnClick", function(self)
+      if self:GetChecked() then
+        -- an emote the user wrote must be confirmed before it is overridden
+        self:SetChecked(false)
+        local found = FindEmote(macro:GetText())
+        if found then
+          AskOverride(row)
+        else
+          self:SetChecked(true)
+        end
+      end
+    end)
+    random:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetText("Random Emotion")
+      GameTooltip:AddLine("Adds a fitting emote (e.g. a wave for \"hi\") that is picked anew on every click.", 1, 1, 1, true)
+      GameTooltip:Show()
+    end)
+    random:SetScript("OnLeave", GameTooltip_Hide)
+
+    config.rows[i] = row
   end
 
   -- Racial accent section

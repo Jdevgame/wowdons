@@ -4,7 +4,7 @@
 ## Author: Julian Rassolov
 ## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
 ## OptionalDeps: AddonHub
-## Version: 1.1.0
+## Version: 1.2.0
 ## SavedVariables: QuickEmotesDB
 
 QuickEmotes.lua

@@ -96,12 +96,9 @@ local function CreatePanel()
     panel:SetFrameStrata("DIALOG")
     panel:SetClampedToScreen(true)
     if panel.SetBackdrop then
-        panel:SetBackdrop({
-            bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            tile = true, tileSize = 16, edgeSize = 14,
-            insets = { left = 3, right = 3, top = 3, bottom = 3 },
-        })
+        panel:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+        panel:SetBackdropColor(0.04, 0.05, 0.08, 0.96)
+        panel:SetBackdropBorderColor(0.30, 0.38, 0.55, 1)
     end
     panel.title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     panel.title:SetPoint("TOP", 0, -10)
