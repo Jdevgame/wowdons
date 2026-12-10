@@ -143,7 +143,7 @@ local function DefFor(skillLine, name, icon)
     return id and ZA_Professions[id]
 end
 
-local function GetMyProfessions()
+local function GetAllProfessions()
     local out, seen = {}, {}
     local function add(def, name, icon, rank, maxRank)
         if not def or seen[def.key] then return end
@@ -167,6 +167,15 @@ local function GetMyProfessions()
             local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
             if name and not isHeader then add(DefFor(nil, name, nil), name, nil, rank, maxRank) end
         end
+    end
+    return out
+end
+
+-- only the rows the player has not switched off in the configuration
+local function GetMyProfessions()
+    local out = {}
+    for _, p in ipairs(GetAllProfessions()) do
+        if not (db and db.hidden and db.hidden[p.key]) then out[#out + 1] = p end
     end
     return out
 end
@@ -345,6 +354,7 @@ local function Update()
         end)
     end
 
+    if not (db.hidden and db.hidden.quests) then
     local state, status, list, header = EvalQuests(level, zoneId)
     shown = shown + 1
     local xp, xpMax = UnitXP and UnitXP("player") or 0, UnitXPMax and UnitXPMax("player") or 0
@@ -360,6 +370,8 @@ local function Update()
             ZoneLines(tt, list, zoneId, 6)
         end
     end)
+
+    end
 
     for i = shown + 1, #rows do rows[i]:Hide() end
     frame:SetSize(ROW_W + 12, HEADER_H + 10 + shown * (ROW_H + 4))
@@ -423,6 +435,114 @@ local function QueueUpdate()
     end)
 end
 
+---------------------------------------------------------------------
+-- Configuration: choose which rows are shown (everything is on by default)
+---------------------------------------------------------------------
+local cfg
+local CFG_ROWS = {
+    { "mining", "Mining" }, { "herbalism", "Herbalism" }, { "skinning", "Skinning" },
+    { "fishing", "Fishing" }, { "cooking", "Cooking" }, { "firstaid", "First Aid" },
+    { "quests", "Quests" },
+}
+
+local function IconForKey(key)
+    if key == "quests" then return QUEST_ICON end
+    for _, def in pairs(ZA_Professions) do if def.key == key then return def.icon end end
+end
+
+local function RefreshConfig()
+    if not cfg then return end
+    for _, r in ipairs(cfg.checks) do r.check:SetChecked(not (db.hidden and db.hidden[r.key])) end
+    cfg.lock:SetChecked(db.locked and true or false)
+end
+
+local function CreateConfigWindow()
+    cfg = CreateFrame("Frame", "ZoneAdvisorConfig", UIParent, "BackdropTemplate")
+    cfg:SetSize(250, 64 + #CFG_ROWS * 28 + 78)
+    cfg:SetPoint("CENTER")
+    cfg:SetFrameStrata("DIALOG")
+    cfg:SetMovable(true)
+    cfg:EnableMouse(true)
+    cfg:RegisterForDrag("LeftButton")
+    cfg:SetScript("OnDragStart", cfg.StartMoving)
+    cfg:SetScript("OnDragStop", cfg.StopMovingOrSizing)
+    cfg:SetClampedToScreen(true)
+    if cfg.SetBackdrop then
+        cfg:SetBackdrop({ bgFile = FLAT, edgeFile = FLAT, edgeSize = 1 })
+        cfg:SetBackdropColor(0.05, 0.06, 0.09, 0.97)
+        cfg:SetBackdropBorderColor(0.30, 0.38, 0.55, 1)
+    end
+    cfg:Hide()
+    if UISpecialFrames then table.insert(UISpecialFrames, "ZoneAdvisorConfig") end
+
+    local logo = cfg:CreateTexture(nil, "ARTWORK")
+    logo:SetSize(24, 24)
+    logo:SetPoint("TOPLEFT", 12, -10)
+    logo:SetTexture(ADDON_ICON)
+    local title = cfg:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+    title:SetPoint("LEFT", logo, "RIGHT", 8, 0)
+    title:SetText("ZoneAdvisor")
+    local close = CreateFrame("Button", nil, cfg, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -2, -2)
+    local line = cfg:CreateTexture(nil, "ARTWORK")
+    line:SetPoint("TOPLEFT", 10, -42)
+    line:SetPoint("TOPRIGHT", -10, -42)
+    line:SetHeight(1)
+    line:SetColorTexture(0.30, 0.38, 0.55, 0.8)
+    local hint = cfg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("TOPLEFT", 14, -48)
+    hint:SetText("Show these rows:")
+
+    cfg.checks = {}
+    for i, r in ipairs(CFG_ROWS) do
+        local key, label = r[1], r[2]
+        local y = -64 - (i - 1) * 28
+        local cb = CreateFrame("CheckButton", nil, cfg, "UICheckButtonTemplate")
+        cb:SetSize(24, 24)
+        cb:SetPoint("TOPLEFT", 12, y)
+        local ic = cfg:CreateTexture(nil, "ARTWORK")
+        ic:SetSize(18, 18)
+        ic:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+        ic:SetTexture(IconForKey(key))
+        ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        local fs = cfg:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        fs:SetPoint("LEFT", ic, "RIGHT", 8, 0)
+        fs:SetText(label)
+        cb:SetScript("OnClick", function(self)
+            db.hidden = db.hidden or {}
+            db.hidden[key] = (not self:GetChecked()) or nil
+            QueueUpdate()
+        end)
+        cfg.checks[#cfg.checks + 1] = { key = key, check = cb }
+    end
+
+    local lock = CreateFrame("CheckButton", nil, cfg, "UICheckButtonTemplate")
+    lock:SetSize(24, 24)
+    lock:SetPoint("BOTTOMLEFT", 12, 40)
+    local lockText = cfg:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    lockText:SetPoint("LEFT", lock, "RIGHT", 4, 0)
+    lockText:SetText("Lock panel position")
+    lock:SetScript("OnClick", function(self) db.locked = self:GetChecked() and true or false end)
+    cfg.lock = lock
+
+    local reset = CreateFrame("Button", nil, cfg, "UIPanelButtonTemplate")
+    reset:SetSize(110, 22)
+    reset:SetPoint("BOTTOMLEFT", 14, 12)
+    reset:SetText("Reset position")
+    reset:SetScript("OnClick", function()
+        db.point = nil
+        frame:ClearAllPoints()
+        frame:SetPoint("CENTER", UIParent, "CENTER", -350, 150)
+    end)
+
+    cfg:SetScript("OnShow", RefreshConfig)
+end
+
+local function ToggleConfig()
+    if not cfg then CreateConfigWindow() end
+    if cfg:IsShown() then cfg:Hide() else cfg:Show() end
+end
+
 local ev = CreateFrame("Frame")
 ev:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
@@ -436,10 +556,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
                 icon = "Interface\\AddOns\\ZoneAdvisor\\icon",
                 isEnabled = function() return frame:IsShown() end,
                 setEnabled = function(on) db.shown = on; frame:SetShown(on) end,
-                config = function()  -- toggle lock so the panel can be dragged
-                    db.locked = not db.locked
-                    print(TITLE, db.locked and "locked" or "unlocked (drag to move)")
-                end,
+                config = function() ToggleConfig() end,
             })
         end
         C_Timer.NewTicker(5, QueueUpdate)
@@ -461,6 +578,8 @@ SlashCmdList["ZONEADVISOR"] = function(msg)
     if msg == "lock" or msg == "unlock" then
         db.locked = (msg == "lock")
         print(TITLE, db.locked and "locked" or "unlocked (drag to move)")
+    elseif msg == "config" or msg == "options" then
+        ToggleConfig()
     elseif msg == "reset" then
         db.point = nil
         frame:ClearAllPoints()
@@ -470,7 +589,7 @@ SlashCmdList["ZONEADVISOR"] = function(msg)
         local z = CurrentZoneId()
         print(TITLE, "debug", db.debug and "on" or "off", "| map:", C_Map.GetBestMapForUnit("player"),
               "| zone:", z and ZoneName(z) or "not in table")
-        for _, p in ipairs(GetMyProfessions()) do print("  recognised:", p.key, p.name, p.rank .. "/" .. p.maxRank) end
+        for _, p in ipairs(GetAllProfessions()) do print("  recognised:", p.key, p.name, p.rank .. "/" .. p.maxRank) end
         DumpProfessions()
     else
         db.shown = not (frame:IsShown())
