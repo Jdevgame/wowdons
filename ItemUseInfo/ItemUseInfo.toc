@@ -1,0 +1,13 @@
+## Interface: 16001, 120000, 110207
+## Title: ItemUseInfo
+## Title-ruRU: ItemUseInfo - для чего нужен предмет
+## Notes: Shows in the item tooltip which classes can use it, which recipes need it and which quests want it.
+## Notes-ruRU: Показывает в подсказке предмета, какие классы могут его носить, в каких рецептах и квестах он нужен.
+## Author: Lena
+## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
+## Version: 1.0.0
+## SavedVariables: IUI_DB
+
+Data.lua
+ItemUseInfo.lua
+VersionCheck.lua

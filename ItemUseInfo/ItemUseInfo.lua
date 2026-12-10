@@ -1,0 +1,431 @@
+local ADDON = ...
+local TITLE = "|cff33ccffItemUseInfo|r"
+
+local function Enabled()
+    return not IUI_DB or IUI_DB.enabled ~= false
+end
+
+---------------------------------------------------------------------
+-- Which classes can use gear
+-- classID 2 = weapon, 4 = armor (locale independent from GetItemInfoInstant)
+---------------------------------------------------------------------
+local function set(str)
+    local t = {}
+    for n in str:gmatch("%d+") do t[tonumber(n)] = true end
+    return t
+end
+
+-- armor subclasses: 1 cloth, 2 leather, 3 mail, 4 plate, 6 shield,
+--                   7 libram, 8 idol, 9 totem
+-- weapon subclasses: 0 axe1h, 1 axe2h, 2 bow, 3 gun, 4 mace1h, 5 mace2h,
+--   6 polearm, 7 sword1h, 8 sword2h, 10 staff, 13 fist, 15 dagger,
+--   16 thrown, 18 crossbow, 19 wand
+-- Table is for Classic-style rules. Edit if your version differs.
+local PROF = {
+    WARRIOR = { armor = set("1 2 3 4 6"), weapon = set("0 1 2 3 4 5 6 7 8 10 13 15 16 18") },
+    PALADIN = { armor = set("1 2 3 4 6 7"), weapon = set("0 1 4 5 6 7 8") },
+    HUNTER  = { armor = set("1 2 3"), weapon = set("0 1 2 3 6 7 8 10 13 15 16 18") },
+    ROGUE   = { armor = set("1 2"), weapon = set("2 3 4 7 13 15 16 18") },
+    PRIEST  = { armor = set("1"), weapon = set("4 10 15 19") },
+    SHAMAN  = { armor = set("1 2 3 6 9"), weapon = set("0 1 4 5 10 13 15") },
+    MAGE    = { armor = set("1"), weapon = set("7 10 15 19") },
+    WARLOCK = { armor = set("1"), weapon = set("7 10 15 19") },
+    DRUID   = { armor = set("1 2 8"), weapon = set("4 5 10 13 15") },
+}
+local CLASS_ORDER = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST",
+                      "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
+
+local function ClassName(token)
+    local names = LOCALIZED_CLASS_NAMES_MALE or {}
+    local name = names[token] or token
+    local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[token]
+    if c then
+        return ("|cff%02x%02x%02x%s|r"):format(c.r * 255, c.g * 255, c.b * 255, name)
+    end
+    return name
+end
+
+local function ClassesFor(classID, subID, equipLoc)
+    if classID ~= 2 and classID ~= 4 then return nil end
+    -- rings, necks, trinkets, cloaks, shirts, tabards, fishing poles: everyone
+    if classID == 4 and (subID == 0 or equipLoc == "INVTYPE_CLOAK") then return "all" end
+    if classID == 2 and (subID == 14 or subID == 20) then return "all" end
+    local kind = (classID == 4) and "armor" or "weapon"
+    local out = {}
+    for _, token in ipairs(CLASS_ORDER) do
+        if PROF[token][kind][subID] then out[#out + 1] = ClassName(token) end
+    end
+    return out
+end
+
+---------------------------------------------------------------------
+-- Recipes
+---------------------------------------------------------------------
+local scanPending = false
+local function ScanRetail()
+    local T = C_TradeSkillUI
+    local ids = T.GetAllRecipeIDs()
+    if not ids or #ids == 0 then return end
+    local info = T.GetBaseProfessionInfo and T.GetBaseProfessionInfo()
+    local prof = (info and info.professionName) or "?"
+    IUI_DB.recipes = IUI_DB.recipes or {}
+    for _, rid in ipairs(ids) do
+        local schem = T.GetRecipeSchematic(rid, false)
+        local rinfo = T.GetRecipeInfo(rid)
+        local rname = rinfo and rinfo.name
+        if schem and rname and schem.reagentSlotSchematics then
+            for _, slot in ipairs(schem.reagentSlotSchematics) do
+                for _, rg in ipairs(slot.reagents or {}) do
+                    local id = rg.itemID
+                    if id then
+                        local t = IUI_DB.recipes[id] or {}
+                        IUI_DB.recipes[id] = t
+                        t[rname] = prof
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function ScanTradeSkills()
+    if C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeSchematic then
+        if scanPending then return end
+        scanPending = true
+        C_Timer.After(0.7, function()
+            scanPending = false
+            local ok, err = pcall(ScanRetail)
+            if not ok and IUI_DB and IUI_DB.debug then print(TITLE .. " |cffff5555скан профессии:|r " .. tostring(err)) end
+        end)
+        return
+    end
+    if not (GetNumTradeSkills and GetTradeSkillReagentItemLink and GetTradeSkillNumReagents) then return end
+    IUI_DB.recipes = IUI_DB.recipes or {}
+    local prof = GetTradeSkillLine and GetTradeSkillLine() or nil
+    for i = 1, GetNumTradeSkills() do
+        local name, kind = GetTradeSkillInfo(i)
+        if name and kind ~= "header" then
+            for r = 1, GetTradeSkillNumReagents(i) do
+                local link = GetTradeSkillReagentItemLink(i, r)
+                local id = link and tonumber(link:match("item:(%d+)"))
+                if id then
+                    local t = IUI_DB.recipes[id] or {}
+                    IUI_DB.recipes[id] = t
+                    t[name] = prof or "?"
+                end
+            end
+        end
+    end
+end
+
+local function RecipesFor(itemID)
+    local list, seen = {}, {}
+    local static = IUI_StaticRecipes and IUI_StaticRecipes[itemID]
+    if static then
+        for _, s in ipairs(static) do
+            if not seen[s] then seen[s] = true; list[#list + 1] = s end
+        end
+    end
+    local learned = IUI_DB and IUI_DB.recipes and IUI_DB.recipes[itemID]
+    if learned then
+        for name, prof in pairs(learned) do
+            local s = (prof ~= "?") and (name .. " (" .. prof .. ")") or name
+            if not seen[s] then seen[s] = true; list[#list + 1] = s end
+        end
+    end
+    table.sort(list)
+    return list
+end
+
+---------------------------------------------------------------------
+-- Quests (live from the quest log + static data)
+---------------------------------------------------------------------
+local function QuestsFor(itemID, itemName)
+    local list = {}
+    local static = IUI_StaticQuests and IUI_StaticQuests[itemID]
+    if static then for _, s in ipairs(static) do list[#list + 1] = s end end
+
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo and C_QuestLog.GetQuestObjectives and itemName then
+        for i = 1, (C_QuestLog.GetNumQuestLogEntries() or 0) do
+            local info = C_QuestLog.GetInfo(i)
+            if info and not info.isHeader and info.questID then
+                for _, o in ipairs(C_QuestLog.GetQuestObjectives(info.questID) or {}) do
+                    if o.type == "item" and o.text and o.text:find(itemName, 1, true) then
+                        local prog = o.numRequired and o.numRequired > 0 and (" |cff999999(" .. (o.numFulfilled or 0) .. "/" .. o.numRequired .. ")|r") or ""
+                        for k = #list, 1, -1 do -- replace the static entry of the same quest
+                            if list[k]:sub(1, #info.title + 2) == info.title .. " (" then table.remove(list, k) end
+                        end
+                        list[#list + 1] = info.title .. prog
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    if GetNumQuestLogEntries and GetQuestLogTitle and GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
+        for i = 1, (GetNumQuestLogEntries()) do
+            local title, _, _, isHeader = GetQuestLogTitle(i)
+            if title and not isHeader then
+                for j = 1, (GetNumQuestLeaderBoards(i) or 0) do
+                    local text, objType = GetQuestLogLeaderBoard(j, i)
+                    if objType == "item" and text then
+                        local objName = text:match("^(.-):%s*%d+/%d+")
+                        if objName == itemName then
+                            list[#list + 1] = title .. " |cff999999(" .. text:match("(%d+/%d+)") .. ")|r"
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return list
+end
+
+---------------------------------------------------------------------
+-- Tooltip
+---------------------------------------------------------------------
+local function TooltipHasClassesLine(tt)
+    local pat = ITEM_CLASSES_ALLOWED and (ITEM_CLASSES_ALLOWED:gsub("%%s", ""))
+    local name = tt.GetName and tt:GetName()
+    if not (pat and name) then return false end
+    for i = 2, tt:NumLines() do
+        local fs = _G[name .. "TextLeft" .. i]
+        local text = fs and fs:GetText()
+        if text and text:find(pat, 1, true) then return true end
+    end
+    return false
+end
+
+local function AddSection(tt, header, lines)
+    tt:AddLine(" ")
+    tt:AddLine(header, 0.2, 0.8, 1)
+    for _, l in ipairs(lines) do tt:AddLine(l, 1, 1, 1, true) end
+end
+
+local function Trace(...)
+    if IUI_DB and IUI_DB.debug then print(TITLE .. ":", ...) end
+end
+
+local function Process(tt, data)
+    if not Enabled() or not tt then return end
+    local name, link
+    if tt.GetItem then name, link = tt:GetItem() end
+    local itemID = link and tonumber(tostring(link):match("item:(%d+)"))
+    if not itemID and type(data) == "table" then
+        itemID = tonumber(data.id)
+        link = data.hyperlink or link
+    end
+    Trace("предмет", tostring(itemID), tostring(name))
+    if not itemID then return end
+    if not name then name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID)) or GetItemInfo(itemID) end
+    link = link or tostring(itemID)
+
+    if tt.iuiItem == link and tt.iuiLines == tt:NumLines() then Trace("уже добавлено") return end
+
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local _, _, _, equipLoc, _, classID, subID = instant(itemID)
+    Trace("classID", tostring(classID), "subID", tostring(subID), "loc", tostring(equipLoc))
+    local added = false
+
+    local classes = ClassesFor(classID, subID, equipLoc)
+    if classes and not TooltipHasClassesLine(tt) then
+        if classes == "all" then
+            AddSection(tt, "Могут носить:", { "Все классы" })
+        elseif #classes > 0 then
+            AddSection(tt, "Могут носить:", { table.concat(classes, ", ") })
+        end
+        added = true
+    end
+
+    local recipes = RecipesFor(itemID)
+    if #recipes > 0 then
+        local shown = {}
+        if #recipes <= 8 then
+            for i = 1, #recipes do shown[i] = recipes[i] end
+        else
+            -- many recipes: group by profession, show a few examples each
+            local byProf, order = {}, {}
+            for _, r in ipairs(recipes) do
+                local base, prof = r:match("^(.*) %((.-)%)$")
+                prof = prof or "?"
+                if not byProf[prof] then byProf[prof] = {}; order[#order + 1] = prof end
+                table.insert(byProf[prof], base or r)
+            end
+            for _, prof in ipairs(order) do
+                local list = byProf[prof]
+                local ex = {}
+                for i = 1, math.min(#list, 3) do ex[i] = list[i] end
+                shown[#shown + 1] = ("|cffffd100%s|r (%d): %s%s"):format(prof, #list, table.concat(ex, ", "), #list > 3 and "..." or "")
+            end
+        end
+        AddSection(tt, "Используется в рецептах:", shown)
+        added = true
+    end
+
+    local quests = QuestsFor(itemID, name)
+    if #quests > 0 then
+        AddSection(tt, "Нужен для квестов:", quests)
+        added = true
+    end
+
+    if added then
+        tt:Show() -- resize
+    end
+    tt.iuiItem, tt.iuiLines = link, tt:NumLines()
+end
+
+local function ClearMarks(tt)
+    tt.iuiItem, tt.iuiLines = nil, nil
+end
+
+-- Never let an error break the tooltip; show it in chat when /iui debug is on.
+local function SafeProcess(tt, data)
+    local ok, err = pcall(Process, tt, data)
+    if not ok and IUI_DB and IUI_DB.debug then
+        print(TITLE .. " |cffff5555ошибка:|r " .. tostring(err))
+    end
+end
+
+local function HookTooltips()
+    if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
+            Trace("хук сработал", tt and tt.GetName and tt:GetName() or "?")
+            SafeProcess(tt, data)
+        end)
+        if GameTooltip then GameTooltip:HookScript("OnTooltipCleared", ClearMarks) end
+    else
+        for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
+            if tt then
+                tt:HookScript("OnTooltipSetItem", SafeProcess)
+                tt:HookScript("OnTooltipCleared", ClearMarks)
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------
+-- Minimap button: click toggles, green = on, red = off, drag to move
+---------------------------------------------------------------------
+local button
+
+local function UpdateButton()
+    if not button then return end
+    local on = Enabled()
+    button.icon:SetDesaturated(not on)
+    button.icon:SetAlpha(on and 1 or 0.6)
+    if on then
+        button.dot:SetColorTexture(0.1, 0.9, 0.2, 1)
+    else
+        button.dot:SetColorTexture(0.9, 0.15, 0.15, 1)
+    end
+end
+
+local function PlaceButton()
+    local angle = math.rad(IUI_DB.angle or 200)
+    local r = (Minimap:GetWidth() / 2) + 5
+    button:ClearAllPoints()
+    button:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * r, math.sin(angle) * r)
+end
+
+local function ToggleAddon()
+    IUI_DB.enabled = not Enabled()
+    UpdateButton()
+    print(TITLE .. ": " .. (Enabled() and "|cff33ff33включён|r" or "|cffff4444выключен|r"))
+end
+
+local function CreateMinimapButton()
+    button = CreateFrame("Button", "ItemUseInfoMinimapButton", Minimap)
+    button:SetSize(32, 32)
+    button:SetFrameStrata("MEDIUM")
+    button:SetFrameLevel(8)
+    button:RegisterForClicks("LeftButtonUp")
+    button:RegisterForDrag("LeftButton")
+
+    local icon = button:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(24, 24)
+    icon:SetPoint("CENTER", 0, 0)
+    icon:SetTexture("Interface\\AddOns\\ItemUseInfo\\icon")
+    button.icon = icon
+
+    local border = button:CreateTexture(nil, "OVERLAY")
+    border:SetSize(54, 54)
+    border:SetPoint("TOPLEFT")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+
+    -- status dot (round via mask)
+    local dot = button:CreateTexture(nil, "OVERLAY", nil, 7)
+    dot:SetSize(10, 10)
+    dot:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 3)
+    local mask = button:CreateMaskTexture()
+    mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetAllPoints(dot)
+    dot:AddMaskTexture(mask)
+    button.dot = dot
+
+    button:SetScript("OnClick", ToggleAddon)
+    button:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("ItemUseInfo")
+        GameTooltip:AddLine(Enabled() and "Включён (клик — выключить)" or "Выключен (клик — включить)", 1, 1, 1)
+        GameTooltip:AddLine("Перетащите, чтобы сдвинуть", 0.6, 0.6, 0.6)
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    button:SetScript("OnDragStart", function(self)
+        self:SetScript("OnUpdate", function()
+            local mx, my = Minimap:GetCenter()
+            local scale = Minimap:GetEffectiveScale()
+            local cx, cy = GetCursorPosition()
+            IUI_DB.angle = math.deg(math.atan2(cy / scale - my, cx / scale - mx))
+            PlaceButton()
+        end)
+    end)
+    button:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+
+    PlaceButton()
+    UpdateButton()
+end
+
+---------------------------------------------------------------------
+-- Events and slash command
+---------------------------------------------------------------------
+local initDone = false
+local function Init()
+    if initDone then return end
+    initDone = true
+    IUI_DB = IUI_DB or {}
+    IUI_DB.recipes = IUI_DB.recipes or {}
+    local ok1, e1 = pcall(HookTooltips)
+    if not ok1 then print(TITLE .. " |cffff5555ошибка подсказок:|r " .. tostring(e1)) end
+    local ok2, e2 = pcall(CreateMinimapButton)
+    if not ok2 then print(TITLE .. " |cffff5555ошибка кнопки:|r " .. tostring(e2)) end
+    print(TITLE .. " загружен. Кнопка у мини-карты, /iui — вкл/выкл.")
+end
+
+local f = CreateFrame("Frame")
+f:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 == ADDON then Init() end
+    elseif event == "PLAYER_LOGIN" then
+        Init()
+    elseif IUI_DB then
+        pcall(ScanTradeSkills)
+    end
+end)
+-- Register each event separately: an unknown event must not stop the addon.
+for _, ev in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE", "TRADE_SKILL_LIST_UPDATE" }) do
+    pcall(f.RegisterEvent, f, ev)
+end
+
+SLASH_ITEMUSEINFO1 = "/iui"
+SlashCmdList["ITEMUSEINFO"] = function(msg)
+    if msg and msg:lower():match("^%s*debug") then
+        IUI_DB.debug = not IUI_DB.debug
+        print(TITLE .. ": отладка " .. (IUI_DB.debug and "включена" or "выключена"))
+        return
+    end
+    ToggleAddon()
+end
