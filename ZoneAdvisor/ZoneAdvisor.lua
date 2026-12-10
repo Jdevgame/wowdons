@@ -329,12 +329,26 @@ end
 
 -- Recipes that drop (or are sold) in the current zone; data in Recipes.lua
 local RECIPE_ICON = "Interface\\Icons\\INV_Scroll_03"
+local KEY_NAMES = { cooking = "cooking", firstaid = "first aid", fishing = "fishing" }
 local function MyCraftNames()
     local set = {}
+    -- primary and secondary professions reported by the game
     if GetProfessions then
         for _, idx in ipairs({ GetProfessions() }) do
             local name = idx and GetProfessionInfo(idx)
             if name then set[name:lower()] = true end
+        end
+    end
+    -- recognised secondary professions (also found through the skill list)
+    for _, p in ipairs(GetAllProfessions()) do
+        if p.name then set[p.name:lower()] = true end
+        if KEY_NAMES[p.key] then set[KEY_NAMES[p.key]] = true end
+    end
+    -- classic-style skill list: every learned profession, primary or secondary
+    if GetNumSkillLines and GetSkillLineInfo then
+        for i = 1, GetNumSkillLines() do
+            local name, isHeader = GetSkillLineInfo(i)
+            if name and not isHeader then set[name:lower()] = true end
         end
     end
     return set
