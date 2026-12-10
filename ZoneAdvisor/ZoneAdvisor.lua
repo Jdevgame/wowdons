@@ -131,22 +131,68 @@ end
 ---------------------------------------------------------------------
 -- Detect the player's professions
 ---------------------------------------------------------------------
+-- Detection is tolerant: skill line ID first, then the icon, then the English name.
+local NAME_KEYS = { mining = 186, herbalism = 182, skinning = 393, fishing = 356, cooking = 185, ["first aid"] = 129 }
+local ICON_IDS = { [136248] = 186, [136246] = 182, [134366] = 393, [136245] = 356, [133971] = 185, [135966] = 129 }
+
+local function DefFor(skillLine, name, icon)
+    local def = skillLine and ZA_Professions[skillLine]
+    if def then return def end
+    if icon and ICON_IDS[icon] then return ZA_Professions[ICON_IDS[icon]] end
+    local id = name and NAME_KEYS[name:lower()]
+    return id and ZA_Professions[id]
+end
+
 local function GetMyProfessions()
-    local out = {}
-    if not GetProfessions then return out end
-    local idx = { GetProfessions() }
-    for i = 1, 5 do
-        local p = idx[i]
-        if p then
-            local name, icon, rank, maxRank, _, _, skillLine = GetProfessionInfo(p)
-            local def = skillLine and ZA_Professions[skillLine]
-            if def then
-                out[#out + 1] = { key = def.key, name = name, icon = icon or def.icon, zoneless = def.zoneless,
-                                  rank = rank or 0, maxRank = maxRank or 0 }
+    local out, seen = {}, {}
+    local function add(def, name, icon, rank, maxRank)
+        if not def or seen[def.key] then return end
+        seen[def.key] = true
+        out[#out + 1] = { key = def.key, name = name, icon = icon or def.icon, zoneless = def.zoneless,
+                          rank = rank or 0, maxRank = maxRank or 0 }
+    end
+    if GetProfessions then
+        local idx = { GetProfessions() }
+        for i = 1, 5 do
+            local p = idx[i]
+            if p then
+                local name, icon, rank, maxRank, _, _, skillLine = GetProfessionInfo(p)
+                add(DefFor(skillLine, name, icon), name, icon, rank, maxRank)
             end
         end
     end
+    -- classic-style skill list: secondary professions may only appear here
+    if GetNumSkillLines and GetSkillLineInfo then
+        for i = 1, GetNumSkillLines() do
+            local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
+            if name and not isHeader then add(DefFor(nil, name, nil), name, nil, rank, maxRank) end
+        end
+    end
     return out
+end
+
+local function DumpProfessions()
+    print(TITLE, "raw professions:")
+    if GetProfessions then
+        local idx = { GetProfessions() }
+        for i = 1, 5 do
+            local p = idx[i]
+            if p then
+                local name, icon, rank, maxRank, _, _, skillLine = GetProfessionInfo(p)
+                print(("  slot %d: %s | skillLine %s | icon %s | %s/%s"):format(i, tostring(name), tostring(skillLine), tostring(icon), tostring(rank), tostring(maxRank)))
+            else
+                print(("  slot %d: -"):format(i))
+            end
+        end
+    else
+        print("  GetProfessions not available")
+    end
+    if GetNumSkillLines and GetSkillLineInfo then
+        for i = 1, GetNumSkillLines() do
+            local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
+            if name and not isHeader then print(("  skill: %s %s/%s"):format(name, tostring(rank), tostring(maxRank))) end
+        end
+    end
 end
 
 ---------------------------------------------------------------------
@@ -424,7 +470,8 @@ SlashCmdList["ZONEADVISOR"] = function(msg)
         local z = CurrentZoneId()
         print(TITLE, "debug", db.debug and "on" or "off", "| map:", C_Map.GetBestMapForUnit("player"),
               "| zone:", z and ZoneName(z) or "not in table")
-        for _, p in ipairs(GetMyProfessions()) do print("  profession:", p.key, p.name, p.rank .. "/" .. p.maxRank) end
+        for _, p in ipairs(GetMyProfessions()) do print("  recognised:", p.key, p.name, p.rank .. "/" .. p.maxRank) end
+        DumpProfessions()
     else
         db.shown = not (frame:IsShown())
         frame:SetShown(db.shown)
