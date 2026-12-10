@@ -263,25 +263,37 @@ local function NewRow(i)
 
     -- drag the whole panel by its rows
     row:RegisterForDrag("LeftButton")
-    row:SetScript("OnDragStart", function() if not db.locked then frame:StartMoving() end end)
     row:SetScript("OnDragStop", function()
         frame:StopMovingOrSizing()
         local p, _, rp, x, y = frame:GetPoint()
         db.point = { p, rp, x, y }
     end)
-    row:SetScript("OnEnter", function(self)
+    row:SetScript("OnDragStart", function(self) self.dragging = true; if not db.locked then frame:StartMoving() end end)
+    row:SetScript("OnMouseUp", function(self, button)
+        if button == "LeftButton" and not self.dragging and self.click then self.click() end
+        self.dragging = false
+    end)
+    local function ShowTip(self)
         if not self.tip then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         self.tip(GameTooltip)
         GameTooltip:Show()
+    end
+    row:SetScript("OnEnter", function(self)
+        ShowTip(self)
+        pcall(self.RegisterEvent, self, "MODIFIER_STATE_CHANGED")   -- Shift reveals more in some tooltips
     end)
-    row:SetScript("OnLeave", GameTooltip_Hide)
+    row:SetScript("OnEvent", function(self) if GameTooltip:GetOwner() == self then ShowTip(self) end end)
+    row:SetScript("OnLeave", function(self)
+        pcall(self.UnregisterEvent, self, "MODIFIER_STATE_CHANGED")
+        GameTooltip_Hide()
+    end)
     return row
 end
 
 local STATE_TEXT = { good = "Great place", ok = "Acceptable", bad = "Move on", idle = "" }
 
-local function SetRow(i, state, icon, name, status, value, frac, tipFn)
+local function SetRow(i, state, icon, name, status, value, frac, tipFn, clickFn)
     local row = rows[i] or NewRow(i)
     rows[i] = row
     local c = COLORS[state] or COLORS.idle
@@ -300,6 +312,7 @@ local function SetRow(i, state, icon, name, status, value, frac, tipFn)
     row.bar:SetWidth(math.max(0.01, w))
     row.bar:SetShown(w > 0)
     row.tip = tipFn
+    row.click = clickFn
     row:Show()
 end
 
@@ -332,53 +345,220 @@ local function RecipesHere(zoneId)
     local list = z and ZA_RecipeDrops and ZA_RecipeDrops[z.name]
     if not list then return nil end
     local mine = MyCraftNames()
-    local byProf, order, drops, mineDrops = {}, {}, 0, 0
+    local info = { list = list, mine = mine, mineCount = 0, otherCount = 0 }
     for _, e in ipairs(list) do
-        local prof = e[3]
-        if not byProf[prof] then byProf[prof] = {}; order[#order + 1] = prof end
-        table.insert(byProf[prof], e)
-        if e[4] == "D" then
-            drops = drops + 1
-            if mine[prof:lower()] then mineDrops = mineDrops + 1 end
+        if mine[e[3]:lower()] then info.mineCount = info.mineCount + 1 else info.otherCount = info.otherCount + 1 end
+    end
+    return info
+end
+
+-- groups entries by profession; own professions first
+local function GroupRecipes(info, includeOthers)
+    local byProf, order = {}, {}
+    for _, e in ipairs(info.list) do
+        local isMine = info.mine[e[3]:lower()]
+        if isMine or includeOthers then
+            if not byProf[e[3]] then byProf[e[3]] = {}; order[#order + 1] = e[3] end
+            table.insert(byProf[e[3]], e)
         end
     end
     table.sort(order, function(a, b)
-        local ma, mb = mine[a:lower()] and 0 or 1, mine[b:lower()] and 0 or 1
+        local ma, mb = info.mine[a:lower()] and 0 or 1, info.mine[b:lower()] and 0 or 1
         if ma ~= mb then return ma < mb end
         return a < b
     end)
-    return { byProf = byProf, order = order, drops = drops, mineDrops = mineDrops, mine = mine }
-end
-
-local function RecipeTooltip(tt, info, zoneId)
-    tt:AddLine("Recipes in " .. ZoneName(zoneId), 1, 0.82, 0)
-    tt:AddLine("Drops from mobs here (chance is approximate) or sold by vendors.", 0.7, 0.7, 0.7, true)
-    local lines = 0
-    for _, prof in ipairs(info.order) do
-        if lines >= 26 then tt:AddLine("  ...", 0.6, 0.6, 0.6) break end
-        local mineProf = info.mine[prof:lower()]
-        tt:AddLine(" ")
-        if mineProf then tt:AddLine(prof .. "  (your profession)", 0.3, 1, 0.5)
-        else tt:AddLine(prof, 0.55, 0.55, 0.65) end
-        local list, shown = info.byProf[prof], 0
-        -- drops first, best chance first
-        table.sort(list, function(a, b)
+    for _, list in pairs(byProf) do
+        table.sort(list, function(a, b)   -- drops first, best chance first
             if a[4] ~= b[4] then return a[4] == "D" end
             return (a[5] or 0) > (b[5] or 0)
         end)
-        local cap = mineProf and 8 or 3
-        for _, e in ipairs(list) do
-            if shown >= cap then
-                tt:AddLine(("   ...+%d"):format(#list - shown), 0.6, 0.6, 0.6)
-                break
-            end
-            local tag = e[4] == "D" and ((e[5] and e[5] > 0) and ("drop ~%.2g%%"):format(e[5]) or "drop") or "vendor"
+    end
+    return byProf, order
+end
+
+local function SourceText(e)
+    if e[4] == "D" then return (e[5] and e[5] > 0) and ("drop ~%.2g%%"):format(e[5]) or "drop" end
+    return "vendor"
+end
+
+local function SetWaypoint(zoneId, e)
+    local x, y = e[6], e[7]
+    if not (zoneId and x and y) then return end
+    local ok = false
+    if C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates then
+        ok = pcall(function()
+            C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(zoneId, x / 100, y / 100))
+            if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then C_SuperTrack.SetSuperTrackedUserWaypoint(true) end
+        end)
+    end
+    print(TITLE, ok and "map marker set:" or "map marker not available here, coordinates:",
+        ("%s - %s (%s %.1f, %.1f)"):format(e[2], e[8] or "?", ZoneName(zoneId), x, y))
+end
+
+local function RecipeTooltip(tt, info, zoneId)
+    local shift = IsShiftKeyDown and IsShiftKeyDown()
+    tt:AddLine("Recipes in " .. ZoneName(zoneId), 1, 0.82, 0)
+    local byProf, order = GroupRecipes(info, shift)
+    if info.mineCount == 0 then
+        tt:AddLine("Nothing here for your professions.", 0.7, 0.7, 0.7)
+    end
+    for _, prof in ipairs(order) do
+        local mineProf = info.mine[prof:lower()]
+        local list, cap = byProf[prof], mineProf and 10 or 3
+        tt:AddLine(" ")
+        if mineProf then tt:AddLine(prof .. "  (yours)", 0.3, 1, 0.5) else tt:AddLine(prof, 0.55, 0.55, 0.65) end
+        for i = 1, math.min(#list, cap) do
+            local e = list[i]
             local r, g, b = 1, 1, 1
             if e[4] == "V" then r, g, b = 0.75, 0.75, 0.85 end
-            tt:AddDoubleLine("   " .. e[2], tag, r, g, b, 0.6, 0.6, 0.6)
-            shown, lines = shown + 1, lines + 1
+            tt:AddDoubleLine("   " .. e[2], SourceText(e), r, g, b, 0.6, 0.6, 0.6)
+        end
+        if #list > cap then tt:AddLine(("   ...+%d"):format(#list - cap), 0.6, 0.6, 0.6) end
+    end
+    tt:AddLine(" ")
+    if not shift and info.otherCount > 0 then
+        tt:AddLine(("Hold Shift: other professions (%d)"):format(info.otherCount), 0.6, 0.6, 0.8)
+    end
+    tt:AddLine("Click: full list and map marker", 0.6, 0.6, 0.8)
+end
+
+-- Click window: every recipe is a button that puts a marker on the map
+local recWin, recBtns = nil, {}
+local RefreshRecipeWindow
+
+local function CreateRecipeWindow()
+    recWin = CreateFrame("Frame", "ZoneAdvisorRecipes", UIParent, "BackdropTemplate")
+    recWin:SetSize(380, 420)
+    recWin:SetPoint("CENTER", 200, 0)
+    recWin:SetFrameStrata("DIALOG")
+    recWin:SetMovable(true)
+    recWin:EnableMouse(true)
+    recWin:RegisterForDrag("LeftButton")
+    recWin:SetScript("OnDragStart", recWin.StartMoving)
+    recWin:SetScript("OnDragStop", recWin.StopMovingOrSizing)
+    recWin:SetClampedToScreen(true)
+    if recWin.SetBackdrop then
+        recWin:SetBackdrop({ bgFile = FLAT, edgeFile = FLAT, edgeSize = 1 })
+        recWin:SetBackdropColor(0.05, 0.06, 0.09, 0.97)
+        recWin:SetBackdropBorderColor(0.30, 0.38, 0.55, 1)
+    end
+    recWin:Hide()
+    if UISpecialFrames then table.insert(UISpecialFrames, "ZoneAdvisorRecipes") end
+
+    recWin.title = recWin:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+    recWin.title:SetPoint("TOPLEFT", 14, -12)
+    local close = CreateFrame("Button", nil, recWin, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -2, -2)
+    local hint = recWin:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("TOPLEFT", 14, -36)
+    hint:SetText("Click a recipe to put a marker on the map where it comes from.")
+
+    local cb = CreateFrame("CheckButton", nil, recWin, "UICheckButtonTemplate")
+    cb:SetSize(24, 24)
+    cb:SetPoint("TOPLEFT", 10, -52)
+    local cbText = recWin:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    cbText:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+    cbText:SetText("Show other professions")
+    cb:SetScript("OnClick", function(self)
+        db.showOtherRecipes = self:GetChecked() and true or false
+        RefreshRecipeWindow()
+    end)
+    recWin.cb = cb
+
+    local sf = CreateFrame("ScrollFrame", "ZoneAdvisorRecipesScroll", recWin, "UIPanelScrollFrameTemplate")
+    sf:SetPoint("TOPLEFT", 10, -80)
+    sf:SetPoint("BOTTOMRIGHT", -30, 10)
+    local content = CreateFrame("Frame", nil, sf)
+    content:SetSize(330, 10)
+    sf:SetScrollChild(content)
+    recWin.content = content
+end
+
+local function RecipeButton(i)
+    local b = recBtns[i]
+    if b then return b end
+    b = CreateFrame("Button", nil, recWin.content)
+    b:SetSize(330, 18)
+    b.hl = b:CreateTexture(nil, "HIGHLIGHT")
+    b.hl:SetAllPoints()
+    b.hl:SetColorTexture(1, 1, 1, 0.08)
+    b.left = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.left:SetPoint("LEFT", 4, 0)
+    b.left:SetJustifyH("LEFT")
+    b.left:SetWidth(215)
+    b.left:SetWordWrap(false)
+    b.right = b:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    b.right:SetPoint("RIGHT", -4, 0)
+    b.right:SetJustifyH("RIGHT")
+    b.right:SetWidth(105)
+    b.right:SetWordWrap(false)
+    b:SetScript("OnEnter", function(self)
+        local e = self.entry
+        if not e then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(e[2], 1, 0.82, 0)
+        GameTooltip:AddLine(e[3] .. " - " .. SourceText(e), 0.7, 0.7, 0.7)
+        GameTooltip:AddLine(("%s at %.1f, %.1f"):format(e[8] or "?", e[6] or 0, e[7] or 0), 1, 1, 1)
+        GameTooltip:AddLine("Click: set a map marker", 0.3, 1, 0.5)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    b:SetScript("OnClick", function(self) if self.entry then SetWaypoint(recWin.zoneId, self.entry) end end)
+    recBtns[i] = b
+    return b
+end
+
+RefreshRecipeWindow = function()
+    if not recWin or not recWin:IsShown() then return end
+    local zoneId = recWin.zoneId
+    local info = RecipesHere(zoneId)
+    recWin.title:SetText("Recipes: " .. (zoneId and ZoneName(zoneId) or "?"))
+    recWin.cb:SetChecked(db.showOtherRecipes and true or false)
+    local n, y = 0, 0
+    local function Line(text, r, g, b)
+        n = n + 1
+        local btn = RecipeButton(n)
+        btn.entry = nil
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", 0, -y)
+        btn.left:SetText(text)
+        btn.left:SetTextColor(r, g, b)
+        btn.right:SetText("")
+        btn:EnableMouse(false)
+        btn:Show()
+        y = y + 20
+    end
+    if info then
+        local byProf, order = GroupRecipes(info, db.showOtherRecipes)
+        if #order == 0 then Line("Nothing here for your professions.", 0.7, 0.7, 0.7) end
+        for _, prof in ipairs(order) do
+            Line(prof .. (info.mine[prof:lower()] and "  (yours)" or ""),
+                 info.mine[prof:lower()] and 0.3 or 0.6, info.mine[prof:lower()] and 1 or 0.6, info.mine[prof:lower()] and 0.5 or 0.7)
+            for _, e in ipairs(byProf[prof]) do
+                n = n + 1
+                local btn = RecipeButton(n)
+                btn.entry = e
+                btn:ClearAllPoints()
+                btn:SetPoint("TOPLEFT", 0, -y)
+                btn.left:SetText(e[2])
+                btn.left:SetTextColor(e[4] == "V" and 0.75 or 1, e[4] == "V" and 0.75 or 1, e[4] == "V" and 0.85 or 1)
+                btn.right:SetText(SourceText(e))
+                btn:EnableMouse(true)
+                btn:Show()
+                y = y + 18
+            end
         end
     end
+    for i = n + 1, #recBtns do recBtns[i]:Hide() end
+    recWin.content:SetHeight(math.max(10, y))
+end
+
+local function ToggleRecipeWindow(zoneId)
+    if not recWin then CreateRecipeWindow() end
+    if recWin:IsShown() and recWin.zoneId == zoneId then recWin:Hide() return end
+    recWin.zoneId = zoneId
+    recWin:Show()
+    RefreshRecipeWindow()
 end
 
 local function Update()
@@ -445,16 +625,16 @@ local function Update()
         local info = RecipesHere(zoneId)
         if info then
             shown = shown + 1
-            local state, status = "idle", "mostly vendors"
-            if info.mineDrops > 0 then state, status = "good", "for your professions"
-            elseif info.drops > 0 then state, status = "ok", "other professions" end
-            SetRow(shown, state, RECIPE_ICON, "Recipes", status, tostring(info.drops), 0, function(tt)
-                RecipeTooltip(tt, info, zoneId)
-            end)
+            local state, status = "idle", "none for you - click for all"
+            if info.mineCount > 0 then state, status = "good", "for your professions" end
+            SetRow(shown, state, RECIPE_ICON, "Recipes", status, tostring(info.mineCount), 0,
+                function(tt) RecipeTooltip(tt, info, zoneId) end,
+                function() ToggleRecipeWindow(zoneId) end)
         end
     end
 
     for i = shown + 1, #rows do rows[i]:Hide() end
+    if recWin and recWin:IsShown() and recWin.zoneId ~= zoneId then recWin.zoneId = zoneId; RefreshRecipeWindow() end
     frame:SetSize(ROW_W + 12, HEADER_H + 10 + shown * (ROW_H + 4))
 end
 
