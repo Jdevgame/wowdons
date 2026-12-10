@@ -5,9 +5,10 @@
 ## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
 ## IconTexture: Interface\AddOns\ZoneAdvisor\icon
 ## OptionalDeps: AddonHub
-## Version: 1.3.1
+## Version: 1.4.0
 ## SavedVariables: ZoneAdvisorDB
 
 Data.lua
+Recipes.lua
 ZoneAdvisor.lua
 VersionCheck.lua

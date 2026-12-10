@@ -313,6 +313,74 @@ local function ZoneLines(tt, list, zoneId, limit)
     if #list > (limit or 8) then tt:AddLine(("  ...+%d"):format(#list - (limit or 8)), 0.6, 0.6, 0.6) end
 end
 
+
+-- Recipes that drop (or are sold) in the current zone; data in Recipes.lua
+local RECIPE_ICON = "Interface\\Icons\\INV_Scroll_03"
+local function MyCraftNames()
+    local set = {}
+    if GetProfessions then
+        for _, idx in ipairs({ GetProfessions() }) do
+            local name = idx and GetProfessionInfo(idx)
+            if name then set[name:lower()] = true end
+        end
+    end
+    return set
+end
+
+local function RecipesHere(zoneId)
+    local z = zoneId and ZA_Zones[zoneId]
+    local list = z and ZA_RecipeDrops and ZA_RecipeDrops[z.name]
+    if not list then return nil end
+    local mine = MyCraftNames()
+    local byProf, order, drops, mineDrops = {}, {}, 0, 0
+    for _, e in ipairs(list) do
+        local prof = e[3]
+        if not byProf[prof] then byProf[prof] = {}; order[#order + 1] = prof end
+        table.insert(byProf[prof], e)
+        if e[4] == "D" then
+            drops = drops + 1
+            if mine[prof:lower()] then mineDrops = mineDrops + 1 end
+        end
+    end
+    table.sort(order, function(a, b)
+        local ma, mb = mine[a:lower()] and 0 or 1, mine[b:lower()] and 0 or 1
+        if ma ~= mb then return ma < mb end
+        return a < b
+    end)
+    return { byProf = byProf, order = order, drops = drops, mineDrops = mineDrops, mine = mine }
+end
+
+local function RecipeTooltip(tt, info, zoneId)
+    tt:AddLine("Recipes in " .. ZoneName(zoneId), 1, 0.82, 0)
+    tt:AddLine("Drops from mobs here (chance is approximate) or sold by vendors.", 0.7, 0.7, 0.7, true)
+    local lines = 0
+    for _, prof in ipairs(info.order) do
+        if lines >= 26 then tt:AddLine("  ...", 0.6, 0.6, 0.6) break end
+        local mineProf = info.mine[prof:lower()]
+        tt:AddLine(" ")
+        if mineProf then tt:AddLine(prof .. "  (your profession)", 0.3, 1, 0.5)
+        else tt:AddLine(prof, 0.55, 0.55, 0.65) end
+        local list, shown = info.byProf[prof], 0
+        -- drops first, best chance first
+        table.sort(list, function(a, b)
+            if a[4] ~= b[4] then return a[4] == "D" end
+            return (a[5] or 0) > (b[5] or 0)
+        end)
+        local cap = mineProf and 8 or 3
+        for _, e in ipairs(list) do
+            if shown >= cap then
+                tt:AddLine(("   ...+%d"):format(#list - shown), 0.6, 0.6, 0.6)
+                break
+            end
+            local tag = e[4] == "D" and ((e[5] and e[5] > 0) and ("drop ~%.2g%%"):format(e[5]) or "drop") or "vendor"
+            local r, g, b = 1, 1, 1
+            if e[4] == "V" then r, g, b = 0.75, 0.75, 0.85 end
+            tt:AddDoubleLine("   " .. e[2], tag, r, g, b, 0.6, 0.6, 0.6)
+            shown, lines = shown + 1, lines + 1
+        end
+    end
+end
+
 local function Update()
     if not frame or not db then return end
     local zoneId = CurrentZoneId()
@@ -371,6 +439,19 @@ local function Update()
         end
     end)
 
+    end
+
+    if not (db.hidden and db.hidden.recipes) then
+        local info = RecipesHere(zoneId)
+        if info then
+            shown = shown + 1
+            local state, status = "idle", "mostly vendors"
+            if info.mineDrops > 0 then state, status = "good", "for your professions"
+            elseif info.drops > 0 then state, status = "ok", "other professions" end
+            SetRow(shown, state, RECIPE_ICON, "Recipes", status, tostring(info.drops), 0, function(tt)
+                RecipeTooltip(tt, info, zoneId)
+            end)
+        end
     end
 
     for i = shown + 1, #rows do rows[i]:Hide() end
@@ -442,11 +523,12 @@ local cfg
 local CFG_ROWS = {
     { "mining", "Mining" }, { "herbalism", "Herbalism" }, { "skinning", "Skinning" },
     { "fishing", "Fishing" }, { "cooking", "Cooking" }, { "firstaid", "First Aid" },
-    { "quests", "Quests" },
+    { "quests", "Quests" }, { "recipes", "Recipes" },
 }
 
 local function IconForKey(key)
     if key == "quests" then return QUEST_ICON end
+    if key == "recipes" then return RECIPE_ICON end
     for _, def in pairs(ZA_Professions) do if def.key == key then return def.icon end end
 end
 
