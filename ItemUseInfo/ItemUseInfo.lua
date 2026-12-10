@@ -39,10 +39,15 @@ local function ClassName(token)
     local names = LOCALIZED_CLASS_NAMES_MALE or {}
     local name = names[token] or token
     local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[token]
-    if c then
-        return ("|cff%02x%02x%02x%s|r"):format(c.r * 255, c.g * 255, c.b * 255, name)
+    local icon = ""
+    local atlas = "classicon-" .. token:lower()
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+        icon = "|A:" .. atlas .. ":14:14|a "
     end
-    return name
+    if c then
+        return icon .. ("|cff%02x%02x%02x%s|r"):format(math.floor(c.r * 255), math.floor(c.g * 255), math.floor(c.b * 255), name)
+    end
+    return icon .. name
 end
 
 local function ClassesFor(classID, subID, equipLoc)
@@ -198,10 +203,40 @@ local function TooltipHasClassesLine(tt)
     return false
 end
 
-local function AddSection(tt, header, lines)
+local ICON_DIR = "Interface\\Icons\\"
+local PROF_ICONS = {
+    Alchemy = "Trade_Alchemy", Blacksmithing = "Trade_BlackSmithing", Enchanting = "Trade_Engraving",
+    Engineering = "Trade_Engineering", Leatherworking = "Trade_LeatherWorking", Tailoring = "Trade_Tailoring",
+    Cooking = "INV_Misc_Food_15", ["First Aid"] = "Spell_Holy_SealOfSalvation", Mining = "Trade_Mining",
+    Fishing = "Trade_Fishing", Herbalism = "Trade_Herbalism", Skinning = "INV_Misc_Pelt_Wolf_01",
+    Jewelcrafting = "INV_Misc_Gem_01",
+}
+local function Icon(path, size)
+    return ("|T%s:%d:%d:0:0|t"):format(path, size or 14, size or 14)
+end
+local function ProfIcon(prof)
+    local f = PROF_ICONS[prof]
+    return f and (Icon(ICON_DIR .. f) .. " ") or ""
+end
+
+-- Section styles: coloured header with an icon, a thin divider above, bulleted lines
+local SECTION = {
+    classes = { icon = ICON_DIR .. "INV_Shield_06", color = "ff7fc4ff", dot = "ff7fc4ff" },
+    recipes = { icon = ICON_DIR .. "INV_Scroll_03", color = "ffffd24d", dot = "ffffd24d" },
+    quests  = { icon = "Interface\\GossipFrame\\AvailableQuestIcon", color = "ff5cff8a", dot = "ff5cff8a" },
+}
+
+local function AddSection(tt, kind, header, lines, count)
+    local s = SECTION[kind]
     tt:AddLine(" ")
-    tt:AddLine(header, 0.2, 0.8, 1)
-    for _, l in ipairs(lines) do tt:AddLine(l, 1, 1, 1, true) end
+    -- thin divider
+    tt:AddLine("|TInterface\\Buttons\\WHITE8X8:1:230:0:0:8:8:0:8:0:8:70:90:130|t")
+    local text = ("%s |c%s%s|r"):format(Icon(s.icon, 16), s.color, header)
+    if count and count > 0 then text = text .. (" |cff8a8a99(%d)|r"):format(count) end
+    tt:AddLine(text)
+    for _, l in ipairs(lines) do
+        tt:AddLine(("|c%s-|r %s"):format(s.dot, l), 1, 1, 1, true)
+    end
 end
 
 local function Trace(...)
@@ -232,9 +267,14 @@ local function Process(tt, data)
     local classes = ClassesFor(classID, subID, equipLoc)
     if classes and not TooltipHasClassesLine(tt) then
         if classes == "all" then
-            AddSection(tt, "Могут носить:", { "Все классы" })
+            AddSection(tt, "classes", "Могут носить", { "|cffe6e6e6Все классы|r" })
         elseif #classes > 0 then
-            AddSection(tt, "Могут носить:", { table.concat(classes, ", ") })
+            -- two classes per line keeps the tooltip narrow
+            local lines = {}
+            for i = 1, #classes, 2 do
+                lines[#lines + 1] = classes[i] .. (classes[i + 1] and ("   " .. classes[i + 1]) or "")
+            end
+            AddSection(tt, "classes", "Могут носить", lines, #classes)
         end
         added = true
     end
@@ -243,7 +283,10 @@ local function Process(tt, data)
     if #recipes > 0 then
         local shown = {}
         if #recipes <= 8 then
-            for i = 1, #recipes do shown[i] = recipes[i] end
+            for i = 1, #recipes do
+                local base, prof = recipes[i]:match("^(.*) %((.-)%)$")
+                shown[i] = base and (ProfIcon(prof) .. base .. " |cff8a8a99" .. prof .. "|r") or recipes[i]
+            end
         else
             -- many recipes: group by profession, show a few examples each
             local byProf, order = {}, {}
@@ -257,16 +300,21 @@ local function Process(tt, data)
                 local list = byProf[prof]
                 local ex = {}
                 for i = 1, math.min(#list, 3) do ex[i] = list[i] end
-                shown[#shown + 1] = ("|cffffd100%s|r (%d): %s%s"):format(prof, #list, table.concat(ex, ", "), #list > 3 and "..." or "")
+                shown[#shown + 1] = ("%s|cffffd100%s|r |cff8a8a99(%d)|r  %s%s"):format(ProfIcon(prof), prof, #list, table.concat(ex, ", "), #list > 3 and "..." or "")
             end
         end
-        AddSection(tt, "Используется в рецептах:", shown)
+        AddSection(tt, "recipes", "Используется в рецептах", shown, #recipes)
         added = true
     end
 
     local quests = QuestsFor(itemID, name)
     if #quests > 0 then
-        AddSection(tt, "Нужен для квестов:", quests)
+        local styled = {}
+        for i, q in ipairs(quests) do
+            -- quest title in gold-white, trailing "(level)" in grey; live progress is already coloured
+            styled[i] = q:gsub("%((%d+)%)$", "|cff8a8a99(%1)|r")
+        end
+        AddSection(tt, "quests", "Нужен для квестов", styled, #quests)
         added = true
     end
 
