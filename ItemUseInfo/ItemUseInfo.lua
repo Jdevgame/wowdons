@@ -400,9 +400,19 @@ local function Init()
     IUI_DB.recipes = IUI_DB.recipes or {}
     local ok1, e1 = pcall(HookTooltips)
     if not ok1 then print(TITLE .. " |cffff5555ошибка подсказок:|r " .. tostring(e1)) end
-    local ok2, e2 = pcall(CreateMinimapButton)
-    if not ok2 then print(TITLE .. " |cffff5555ошибка кнопки:|r " .. tostring(e2)) end
-    print(TITLE .. " загружен. Кнопка у мини-карты, /iui — вкл/выкл.")
+    if AddonHub then
+        -- one shared minimap button: switch on/off from there
+        AddonHub.Register({
+            id = "ItemUseInfo", name = "ItemUseInfo",
+            icon = "Interface\\AddOns\\ItemUseInfo\\icon",
+            isEnabled = Enabled,
+            setEnabled = function(on) IUI_DB.enabled = on end,
+        })
+    else
+        local ok2, e2 = pcall(CreateMinimapButton)
+        if not ok2 then print(TITLE .. " |cffff5555ошибка кнопки:|r " .. tostring(e2)) end
+    end
+    print(TITLE .. " загружен. /iui — вкл/выкл.")
 end
 
 local f = CreateFrame("Frame")

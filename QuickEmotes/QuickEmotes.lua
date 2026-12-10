@@ -550,7 +550,22 @@ events:SetScript("OnEvent", function(self, event, arg1)
 
     CreatePanel()
     CreateConfig()
-    CreateMinimapButton()
+    if AddonHub then
+      -- one shared minimap button: show/hide the panel and open the config from there
+      AddonHub.Register({
+        id = "QuickEmotes", name = "Quick Emotes",
+        icon = "Interface\\AddOns\\QuickEmotes\\icon",
+        isEnabled = function() return db.shown end,
+        setEnabled = function(on)
+          if InCombatLockdown() then Print("Not in combat.") return end
+          db.shown = on
+          ApplyButtons()
+        end,
+        config = ToggleConfig,
+      })
+    else
+      CreateMinimapButton()
+    end
     ApplyButtons()
   elseif event == "PLAYER_REGEN_ENABLED" and pendingApply then
     ApplyButtons()

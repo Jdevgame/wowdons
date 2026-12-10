@@ -141,7 +141,8 @@ local function GetMyProfessions()
             local name, icon, rank, maxRank, _, _, skillLine = GetProfessionInfo(p)
             local def = skillLine and ZA_Professions[skillLine]
             if def then
-                out[#out + 1] = { key = def.key, name = name, icon = def.icon or icon, rank = rank or 0, maxRank = maxRank or 0 }
+                out[#out + 1] = { key = def.key, name = name, icon = icon or def.icon, zoneless = def.zoneless,
+                                  rank = rank or 0, maxRank = maxRank or 0 }
             end
         end
     end
@@ -217,7 +218,12 @@ local function Update()
     local shown = 0
 
     for _, p in ipairs(GetMyProfessions()) do
-        local state, status, list, header = EvalGather(p.key, p.rank, zoneId)
+        local state, status, list, header
+        if p.zoneless then
+            state, status, list, header = "idle", "not zone-based", {}, ZA_ZonelessNote[p.key]
+        else
+            state, status, list, header = EvalGather(p.key, p.rank, zoneId)
+        end
         shown = shown + 1
         local label = ("%s %d"):format(p.name, p.rank)
         SetRow(shown, state, p.icon, label, status, function(tt)
@@ -289,6 +295,18 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         ZoneAdvisorDB = ZoneAdvisorDB or {}
         db = ZoneAdvisorDB
         CreateFrameUI()
+        if AddonHub then
+            AddonHub.Register({
+                id = "ZoneAdvisor", name = "ZoneAdvisor",
+                icon = "Interface\\AddOns\\ZoneAdvisor\\icon",
+                isEnabled = function() return frame:IsShown() end,
+                setEnabled = function(on) db.shown = on; frame:SetShown(on) end,
+                config = function()  -- toggle lock so the panel can be dragged
+                    db.locked = not db.locked
+                    print(TITLE, db.locked and "locked" or "unlocked (drag to move)")
+                end,
+            })
+        end
         C_Timer.NewTicker(5, QueueUpdate)
         QueueUpdate()
     elseif db then

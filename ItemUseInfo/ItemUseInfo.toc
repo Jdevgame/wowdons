@@ -5,7 +5,8 @@
 ## Notes-ruRU: Показывает в подсказке предмета, какие классы могут его носить, в каких рецептах и квестах он нужен.
 ## Author: Lena
 ## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
-## Version: 1.0.0
+## OptionalDeps: AddonHub
+## Version: 1.1.0
 ## SavedVariables: IUI_DB
 
 Data.lua

@@ -62,9 +62,27 @@ ZA_Brackets = {
     },
 }
 
+-- Fishing: zone fishing difficulty by skill
+ZA_Brackets.fishing = {
+    { 1, 75, { 1429, 1426, 1438, 1411, 1412, 1420 } },
+    { 75, 150, { 1436, 1432, 1439, 1421, 1413, 1433 } },
+    { 150, 225, { 1431, 1437, 1440, 1424, 1442, 1441, 1417, 1445, 1443, 1435 } },
+    { 225, 301, { 1434, 1446, 1444, 1425, 1447, 1449, 1452, 1448 } },
+}
+
 -- profession skill line ID -> key (language independent)
+-- zoneless = skill does not depend on where you are (shown grey with an explanation)
 ZA_Professions = {
     [186] = { key = "mining", icon = "Interface\\Icons\\Trade_Mining" },
     [182] = { key = "herbalism", icon = "Interface\\Icons\\Trade_Herbalism" },
     [393] = { key = "skinning", icon = "Interface\\Icons\\INV_Misc_Pelt_Wolf_01" },
+    [356] = { key = "fishing", icon = "Interface\\Icons\\Trade_Fishing" },
+    [185] = { key = "cooking", zoneless = true, icon = "Interface\\Icons\\INV_Misc_Food_15" },
+    [129] = { key = "firstaid", zoneless = true, icon = "Interface\\Icons\\Spell_Holy_SealOfSalvation" },
+}
+
+-- Crafting professions: no zone needed, but showing them keeps the panel complete
+ZA_ZonelessNote = {
+    cooking = "Cooking does not depend on a zone: skill comes from recipes and ingredients.",
+    firstaid = "First Aid does not depend on a zone: craft bandages from cloth.",
 }

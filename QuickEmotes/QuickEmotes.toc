@@ -3,7 +3,8 @@
 ## Notes: Small panel of buttons that each perform an emote and say a line.
 ## Author: Julian Rassolov
 ## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
-## Version: 1.0.0
+## OptionalDeps: AddonHub
+## Version: 1.1.0
 ## SavedVariables: QuickEmotesDB
 
 QuickEmotes.lua

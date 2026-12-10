@@ -1,0 +1,11 @@
+## Interface: 16001, 120000, 110207
+## Title: AddonHub
+## Notes: One minimap button for all your addons: switch each on or off and open its configuration.
+## Author: Jdevgame
+## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
+## IconTexture: Interface\AddOns\AddonHub\icon
+## Version: 1.0.0
+## SavedVariables: AddonHubDB
+
+AddonHub.lua
+VersionCheck.lua
