@@ -363,7 +363,7 @@ local function Update()
         tt:AddLine("Questing at level " .. level, 1, 0.82, 0)
         tt:AddLine(status, COLORS[state][1], COLORS[state][2], COLORS[state][3])
         if zoneId then tt:AddLine(ZoneName(zoneId) .. " (" .. Range(ZA_Zones[zoneId]) .. ")", 0.7, 0.7, 0.7) end
-        if xpMax and xpMax > 0 then tt:AddLine(("XP: %d%% to next level"):format(xpFrac * 100), 0.6, 0.6, 1) end
+        if xpMax and xpMax > 0 then tt:AddLine(("Level progress: %d%% (%d%% left)"):format(xpFrac * 100, 100 - math.floor(xpFrac * 100)), 0.6, 0.6, 1) end
         if #list > 0 and state ~= "good" then
             tt:AddLine(" ")
             tt:AddLine(header .. ":", 0.2, 0.8, 1)
