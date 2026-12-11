@@ -343,9 +343,9 @@ local function Process(tt, data)
                 lines[#lines + 1] = ("   |cffffffff%s|r |cff8a8a99(%s)|r  |cffc8a46e%s|r"):format(m[1], m[2], m[3])
             end
         end
-        for i, d in ipairs(drops) do
+        for _, d in ipairs(drops) do
             local lvl = (d[2] and d[2] ~= "") and (" |cff8a8a99(" .. d[2] .. ")|r") or (d[5] == "O" and " |cff8a8a99(object)|r" or "")
-            lines[i] = ("|cffffffff%s|r%s  %s |cffb0b0c0~%s%%|r"):format(d[1], lvl, d[3] ~= "" and ("|cffc8a46e" .. d[3] .. "|r") or "", tostring(d[4]))
+            lines[#lines + 1] = ("|cffffffff%s|r%s  %s |cffb0b0c0~%s%%|r"):format(d[1], lvl, d[3] ~= "" and ("|cffc8a46e" .. d[3] .. "|r") or "", tostring(d[4]))
         end
         AddSection(tt, "drops", "Выпадает с", lines)
         added = true
