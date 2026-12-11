@@ -194,15 +194,69 @@ local EMOTE_RULES = {
 }
 local DEFAULT_EMOTES = { "smile", "nod", "wave", "grin", "bow" }
 
+local EMOTE_WORDS_RU = {
+  { "спасиб", "благодар", "спс|", "сенкс" },
+  { "не за что", "обращайся", "рад помочь" },
+  { "извин", "прости", "сорри", "упс", "мой косяк" },
+  { "пока|", "до свидан", "прощай", "до встречи", "увидимся", "удачи", "спокойной ночи", "спок|", "гудбай" },
+  { "привет", "здравств", "здорово", "здарова", "хай|", "приветств", "добрый день", "доброе утро", "добрый вечер", "салют", "хеллоу", "ку|" },
+  { "поздравл", "молодец", "молодцы", "отлично", "круто", "класс|", "супер", "браво", "гг|" },
+  { "ахах", "хаха", "хех", "лол|", "смешн", "ржу", "шутк", "кек|" },
+  { "хил|", "лечи", "лечен", "исцел", "лекар" },
+  { "мана|", "маны|", "ману|", "пить|", "питьё" },
+  { "пожалуйст", "плиз", "пжл|", "помоги", "помощь" },
+  { "бегите", "беги|", "бежим", "отступ", "опасн", "осторожн", "сзади", "назад|" },
+  { "атак", "в бой", "погнали", "вперёд", "вперед|", "бей|", "готов" },
+  { "за мной", "следуй", "идите", "идём", "идем|", "сюда|" },
+  { "подожд", "стоп|", "ждите", "жди|", "минутк", "секунд", "сек|", "брб|" },
+  { "люблю", "любов", "целую", "поцел", "сладк", "солнышк" },
+  { "спать", "сплю", "сон|", "устал" },
+  { "голод", "есть хочу", "еда|", "обед", "ужин", "кушать" },
+  { "груст", "плак", "скучаю", "одинок", "печаль" },
+  { "злой", "злю", "бесит", "дурак", "идиот", "тупой", "раздража" },
+  { "да|", "ага|", "угу|", "ок|", "окей", "хорошо", "ладно", "согласен", "конечно" },
+  { "нет|", "неа|", "никогда", "не согласен", "отказ" },
+  { "что|", "почему", "как|", "кто|", "где|", "зачем", "когда|", "куда|", "непонятно" },
+  { "танц", "пляс", "вечеринк", "праздн", "победа", "победил", "выиграл", "ура|" },
+}
+for i, ws in ipairs(EMOTE_WORDS_RU) do
+  if EMOTE_RULES[i] then for _, w in ipairs(ws) do table.insert(EMOTE_RULES[i][1], w) end end
+end
+
+-- Cyrillic-aware lowercase (string.lower only handles ASCII); UTF-8 two-byte letters
+local function LowerRu(str)
+  str = str:lower()
+  str = str:gsub("\208([\144-\159])", function(c) return "\208" .. string.char(c:byte() + 32) end)  -- А-П
+  str = str:gsub("\208([\160-\175])", function(c) return "\209" .. string.char(c:byte() - 32) end)  -- Р-Я
+  str = str:gsub("\208\129", "\209\145")                                                   -- Ё
+  return str
+end
+
 local function HasWord(text, word)
   if word == "?" or word == "<3" then return text:find(word, 1, true) ~= nil end
+  if word:find("[\128-\255]") or word:find("|", 1, true) then
+    -- Russian stems: match from a word start; a trailing "|" demands the word ends there too
+    local exact = word:sub(-1) == "|"
+    if exact then word = word:sub(1, -2) end
+    local init = 1
+    while true do
+      local a, b = text:find(word, init, true)
+      if not a then return false end
+      local before = a > 1 and text:sub(a - 1, a - 1) or " "
+      local after = text:sub(b + 1, b + 1)
+      local startOk = not before:find("[%w\128-\255]")
+      local endOk = (not exact) or after == "" or not after:find("[%w\128-\255]")
+      if startOk and endOk then return true end
+      init = a + 1
+    end
+  end
   return text:find("%f[%w]" .. word:gsub("[%-%.%+%[%]%(%)%$%^%%%?%*]", "%%%0") .. "%f[%W]") ~= nil
 end
 
 local lastEmote = {}
 local function PickEmote(msg, slot)
   local valid = EmoteSet()
-  local text = " " .. (msg or ""):lower() .. " "
+  local text = " " .. LowerRu(msg or "") .. " "
   local candidates
   for _, rule in ipairs(EMOTE_RULES) do
     for _, w in ipairs(rule[1]) do
