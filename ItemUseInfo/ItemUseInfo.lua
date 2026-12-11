@@ -145,22 +145,78 @@ end
 ---------------------------------------------------------------------
 -- Quests (live from the quest log + static data)
 ---------------------------------------------------------------------
-local function QuestsFor(itemID, itemName)
-    local list = {}
-    local static = IUI_StaticQuests and IUI_StaticQuests[itemID]
-    if static then for _, s in ipairs(static) do list[#list + 1] = s end end
-
-    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo and C_QuestLog.GetQuestObjectives and itemName then
+-- titles of the quests currently in the player's log -> { complete = bool }
+local function QuestLogTitles()
+    local t = {}
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
         for i = 1, (C_QuestLog.GetNumQuestLogEntries() or 0) do
             local info = C_QuestLog.GetInfo(i)
-            if info and not info.isHeader and info.questID then
-                for _, o in ipairs(C_QuestLog.GetQuestObjectives(info.questID) or {}) do
+            if info and not info.isHeader and info.title then
+                local done = info.questID and C_QuestLog.IsComplete and C_QuestLog.IsComplete(info.questID) or false
+                t[info.title] = { id = info.questID, complete = done and true or false }
+            end
+        end
+    elseif GetNumQuestLogEntries and GetQuestLogTitle then
+        for i = 1, (GetNumQuestLogEntries()) do
+            local title, _, _, isHeader, _, isComplete = GetQuestLogTitle(i)
+            if title and not isHeader then t[title] = { complete = (isComplete == 1) } end
+        end
+    end
+    return t
+end
+
+-- Returns entries { title, level, active, complete, have, need } and a verdict:
+-- "keep" (an active quest still needs it), "turnin" (objective done, hand it in), "sell" (no active quest)
+local function QuestsFor(itemID, itemName)
+    local log = QuestLogTitles()
+    local entries, byTitle = {}, {}
+    local static = IUI_StaticQuests and IUI_StaticQuests[itemID]
+    if static then
+        for _, s in ipairs(static) do
+            local title, lvl = s:match("^(.-) %((%d+)%)$")
+            title = title or s
+            local e = { title = title, level = lvl and tonumber(lvl) }
+            entries[#entries + 1] = e
+            byTitle[title] = e
+        end
+    end
+
+    -- live objectives: progress for the item in quests in the log
+    if C_QuestLog and C_QuestLog.GetQuestObjectives and itemName then
+        for title, q in pairs(log) do
+            if q.id then
+                for _, o in ipairs(C_QuestLog.GetQuestObjectives(q.id) or {}) do
                     if o.type == "item" and o.text and o.text:find(itemName, 1, true) then
-                        local prog = o.numRequired and o.numRequired > 0 and (" |cff999999(" .. (o.numFulfilled or 0) .. "/" .. o.numRequired .. ")|r") or ""
-                        for k = #list, 1, -1 do -- replace the static entry of the same quest
-                            if list[k]:sub(1, #info.title + 2) == info.title .. " (" then table.remove(list, k) end
+                        local e = byTitle[title]
+                        if not e then
+                            e = { title = title }
+                            entries[#entries + 1] = e
+                            byTitle[title] = e
                         end
-                        list[#list + 1] = info.title .. prog
+                        e.have, e.need = o.numFulfilled or 0, o.numRequired or 0
+                        e.objectiveHit = true
+                        break
+                    end
+                end
+            end
+        end
+    end
+    if GetNumQuestLogEntries and GetQuestLogTitle and GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
+        for i = 1, (GetNumQuestLogEntries()) do
+            local title, _, _, isHeader = GetQuestLogTitle(i)
+            if title and not isHeader then
+                for j = 1, (GetNumQuestLeaderBoards(i) or 0) do
+                    local text, objType = GetQuestLogLeaderBoard(j, i)
+                    if objType == "item" and text and text:match("^(.-):%s*%d+/%d+") == itemName then
+                        local e = byTitle[title]
+                        if not e then
+                            e = { title = title }
+                            entries[#entries + 1] = e
+                            byTitle[title] = e
+                        end
+                        local h, n = text:match("(%d+)/(%d+)")
+                        e.have, e.need = tonumber(h), tonumber(n)
+                        e.objectiveHit = true
                         break
                     end
                 end
@@ -168,24 +224,20 @@ local function QuestsFor(itemID, itemName)
         end
     end
 
-    if GetNumQuestLogEntries and GetQuestLogTitle and GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
-        for i = 1, (GetNumQuestLogEntries()) do
-            local title, _, _, isHeader = GetQuestLogTitle(i)
-            if title and not isHeader then
-                for j = 1, (GetNumQuestLeaderBoards(i) or 0) do
-                    local text, objType = GetQuestLogLeaderBoard(j, i)
-                    if objType == "item" and text then
-                        local objName = text:match("^(.-):%s*%d+/%d+")
-                        if objName == itemName then
-                            list[#list + 1] = title .. " |cff999999(" .. text:match("(%d+/%d+)") .. ")|r"
-                            break
-                        end
-                    end
-                end
+    local verdict = "sell"
+    for _, e in ipairs(entries) do
+        local q = log[e.title]
+        e.active = q ~= nil
+        if q then
+            e.complete = q.complete or (e.need and e.need > 0 and e.have and e.have >= e.need) or false
+            if e.complete then
+                if verdict ~= "keep" then verdict = "turnin" end
+            else
+                verdict = "keep"
             end
         end
     end
-    return list
+    return entries, verdict
 end
 
 ---------------------------------------------------------------------
@@ -307,14 +359,30 @@ local function Process(tt, data)
         added = true
     end
 
-    local quests = QuestsFor(itemID, name)
+    local quests, verdict = QuestsFor(itemID, name)
     if #quests > 0 then
         local styled = {}
-        for i, q in ipairs(quests) do
-            -- quest title in gold-white, trailing "(level)" in grey; live progress is already coloured
-            styled[i] = q:gsub("%((%d+)%)$", "|cff8a8a99(%1)|r")
+        -- quests in the log first
+        table.sort(quests, function(x, y)
+            if x.active ~= y.active then return x.active end
+            return x.title < y.title
+        end)
+        for i, e in ipairs(quests) do
+            local mark, col
+            if e.active and e.complete then mark, col = "|cff5cff8a[сдать]|r ", "|cff5cff8a"
+            elseif e.active then mark, col = "|cff5cff8a[в журнале]|r ", "|cffffffff"
+            else mark, col = "|cff8a8a99[нет в журнале]|r ", "|cff9a9aa8" end
+            local extra = ""
+            if e.have and e.need and e.need > 0 then extra = (" |cff999999(%d/%d)|r"):format(e.have, e.need)
+            elseif e.level then extra = (" |cff8a8a99(%d)|r"):format(e.level) end
+            styled[i] = mark .. col .. e.title .. "|r" .. extra
         end
         AddSection(tt, "quests", "Нужен для квестов", styled, #quests)
+        local v
+        if verdict == "keep" then v = "|cffffd24dНЕ ПРОДАВАТЬ|r |cffb0b0c0- он нужен для активного квеста|r"
+        elseif verdict == "turnin" then v = "|cff5cff8aКвест готов|r |cffb0b0c0- сдай его, предмет пока оставь|r"
+        else v = "|cff9a9aa8Активного квеста на него нет - можно продать (пригодится, только если возьмёшь квест позже)|r" end
+        tt:AddLine(v, 1, 1, 1, true)
         added = true
     end
 
