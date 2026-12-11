@@ -333,8 +333,16 @@ local function Process(tt, data)
     end
 
     local drops = IUI_StaticDrops and IUI_StaticDrops[itemID]
-    if drops and #drops > 0 then
+    local skin = IUI_SkinTiers and IUI_SkinTiers[itemID]
+    if (drops and #drops > 0) or skin then
         local lines = {}
+        drops = drops or {}
+        if skin then
+            lines[#lines + 1] = ("|cffe6c85cСкиннинг зверей|r |cff8a8a99(примерно ур. %d-%d)|r"):format(skin[1], skin[2])
+            for _, m in ipairs(skin[3]) do
+                lines[#lines + 1] = ("   |cffffffff%s|r |cff8a8a99(%s)|r  |cffc8a46e%s|r"):format(m[1], m[2], m[3])
+            end
+        end
         for i, d in ipairs(drops) do
             local lvl = (d[2] and d[2] ~= "") and (" |cff8a8a99(" .. d[2] .. ")|r") or (d[5] == "O" and " |cff8a8a99(object)|r" or "")
             lines[i] = ("|cffffffff%s|r%s  %s |cffb0b0c0~%s%%|r"):format(d[1], lvl, d[3] ~= "" and ("|cffc8a46e" .. d[3] .. "|r") or "", tostring(d[4]))
