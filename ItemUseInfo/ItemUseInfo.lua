@@ -336,7 +336,8 @@ local function Process(tt, data)
     if drops and #drops > 0 then
         local lines = {}
         for i, d in ipairs(drops) do
-            lines[i] = ("|cffffffff%s|r |cff8a8a99(%s)|r  %s |cffb0b0c0~%s%%|r"):format(d[1], d[2], d[3] ~= "" and ("|cffc8a46e" .. d[3] .. "|r") or "", tostring(d[4]))
+            local lvl = (d[2] and d[2] ~= "") and (" |cff8a8a99(" .. d[2] .. ")|r") or (d[5] == "O" and " |cff8a8a99(object)|r" or "")
+            lines[i] = ("|cffffffff%s|r%s  %s |cffb0b0c0~%s%%|r"):format(d[1], lvl, d[3] ~= "" and ("|cffc8a46e" .. d[3] .. "|r") or "", tostring(d[4]))
         end
         AddSection(tt, "drops", "Выпадает с", lines)
         added = true
