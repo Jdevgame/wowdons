@@ -276,6 +276,7 @@ local SECTION = {
     classes = { icon = ICON_DIR .. "INV_Shield_06", color = "ff7fc4ff", dot = "ff7fc4ff" },
     recipes = { icon = ICON_DIR .. "INV_Scroll_03", color = "ffffd24d", dot = "ffffd24d" },
     quests  = { icon = "Interface\\GossipFrame\\AvailableQuestIcon", color = "ff5cff8a", dot = "ff5cff8a" },
+    drops   = { icon = ICON_DIR .. "INV_Misc_Bone_HumanSkull_01", color = "ffff8a5c", dot = "ffff8a5c" },
 }
 
 local function AddSection(tt, kind, header, lines, count)
@@ -328,6 +329,16 @@ local function Process(tt, data)
             end
             AddSection(tt, "classes", "Могут носить", lines, #classes)
         end
+        added = true
+    end
+
+    local drops = IUI_StaticDrops and IUI_StaticDrops[itemID]
+    if drops and #drops > 0 then
+        local lines = {}
+        for i, d in ipairs(drops) do
+            lines[i] = ("|cffffffff%s|r |cff8a8a99(%s)|r  %s |cffb0b0c0~%s%%|r"):format(d[1], d[2], d[3] ~= "" and ("|cffc8a46e" .. d[3] .. "|r") or "", tostring(d[4]))
+        end
+        AddSection(tt, "drops", "Выпадает с", lines)
         added = true
     end
 
