@@ -4,8 +4,9 @@
 ## Author: Jdevgame
 ## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
 ## IconTexture: Interface\AddOns\AddonHub\icon
-## Version: 1.0.1
+## Version: 1.1.0
 ## SavedVariables: AddonHubDB
 
+Lang.lua
 AddonHub.lua
 VersionCheck.lua

@@ -24,6 +24,7 @@ if ($Repo) {
 $addons = Get-ChildItem $root -Directory | Where-Object { Test-Path (Join-Path $_.FullName "$($_.Name).toc") }
 foreach ($a in $addons) {
     Copy-Item (Join-Path $root "_shared\VersionCheck.lua") $a.FullName -Force
+    Copy-Item (Join-Path $root "_shared\Lang.lua") $a.FullName -Force
     if ($Repo) {   # point the in-game "newer version" message at the release page
         $toc = Join-Path $a.FullName "$($a.Name).toc"
         $t = [IO.File]::ReadAllText($toc)

@@ -1,4 +1,29 @@
 local ADDON = ...
+local T = AddonLang.New({ ru = {
+    ["Hold Ctrl: where it drops"] = "Ctrl: где выпадает",
+    ["Can be worn by"] = "Могут носить",
+    ["All classes"] = "Все классы",
+    ["Skinning beasts"] = "Скиннинг зверей",
+    ["approx. level %d-%d"] = "примерно ур. %d-%d",
+    ["Dropped by"] = "Выпадает с",
+    ["(object)"] = "(объект)",
+    ["Used in recipes"] = "Используется в рецептах",
+    ["hand in"] = "сдать",
+    ["in log"] = "в журнале",
+    ["not in log"] = "нет в журнале",
+    ["Needed for quests"] = "Нужен для квестов",
+    ["DO NOT SELL"] = "НЕ ПРОДАВАТЬ",
+    ["an active quest needs it"] = "он нужен для активного квеста",
+    ["Quest ready"] = "Квест готов",
+    ["hand it in, keep the item until then"] = "сдай его, предмет пока оставь",
+    ["No active quest needs it - safe to sell (only useful if you take the quest later)"] = "Активного квеста на него нет - можно продать (пригодится, только если возьмёшь квест позже)",
+    ["enabled"] = "включён",
+    ["disabled"] = "выключен",
+    ["Enabled (click to turn off)"] = "Включён (клик — выключить)",
+    ["Disabled (click to turn on)"] = "Выключен (клик — включить)",
+    ["Drag to move"] = "Перетащите, чтобы сдвинуть",
+    ["loaded. /iui turns it on/off."] = "загружен. /iui — вкл/выкл.",
+} })
 local TITLE = "|cff33ccffItemUseInfo|r"
 
 local function Enabled()
@@ -310,7 +335,8 @@ local function Process(tt, data)
     if not name then name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID)) or GetItemInfo(itemID) end
     link = link or tostring(itemID)
 
-    if tt.iuiItem == link and tt.iuiLines == tt:NumLines() then Trace("уже добавлено") return end
+    local ctrl = IsControlKeyDown and IsControlKeyDown() and true or false
+    if tt.iuiItem == link and tt.iuiLines == tt:NumLines() and tt.iuiCtrl == ctrl then Trace("уже добавлено") return end
 
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     local _, _, _, equipLoc, _, classID, subID = instant(itemID)
@@ -320,7 +346,7 @@ local function Process(tt, data)
     local classes = ClassesFor(classID, subID, equipLoc)
     if classes and not TooltipHasClassesLine(tt) then
         if classes == "all" then
-            AddSection(tt, "classes", "Могут носить", { "|cffe6e6e6Все классы|r" })
+            AddSection(tt, "classes", T("Can be worn by"), { "|cffe6e6e6" .. T("All classes") .. "|r" })
         elseif #classes > 0 then
             -- two classes per line keeps the tooltip narrow
             local lines = {}
@@ -334,20 +360,25 @@ local function Process(tt, data)
 
     local drops = IUI_StaticDrops and IUI_StaticDrops[itemID]
     local skin = IUI_SkinTiers and IUI_SkinTiers[itemID]
-    if (drops and #drops > 0) or skin then
+    local hasDrops = (drops and #drops > 0) or skin
+    if hasDrops and not ctrl then
+        tt:AddLine(" ")
+        tt:AddLine("|cff8a8a99" .. T("Hold Ctrl: where it drops") .. "|r")
+        added = true
+    elseif hasDrops then
         local lines = {}
         drops = drops or {}
         if skin then
-            lines[#lines + 1] = ("|cffe6c85cСкиннинг зверей|r |cff8a8a99(примерно ур. %d-%d)|r"):format(skin[1], skin[2])
+            lines[#lines + 1] = ("|cffe6c85c" .. T("Skinning beasts") .. "|r |cff8a8a99(" .. T("approx. level %d-%d") .. ")|r"):format(skin[1], skin[2])
             for _, m in ipairs(skin[3]) do
                 lines[#lines + 1] = ("   |cffffffff%s|r |cff8a8a99(%s)|r  |cffc8a46e%s|r"):format(m[1], m[2], m[3])
             end
         end
         for _, d in ipairs(drops) do
-            local lvl = (d[2] and d[2] ~= "") and (" |cff8a8a99(" .. d[2] .. ")|r") or (d[5] == "O" and " |cff8a8a99(object)|r" or "")
+            local lvl = (d[2] and d[2] ~= "") and (" |cff8a8a99(" .. d[2] .. ")|r") or (d[5] == "O" and " |cff8a8a99" .. T("(object)") .. "|r" or "")
             lines[#lines + 1] = ("|cffffffff%s|r%s  %s |cffb0b0c0~%s%%|r"):format(d[1], lvl, d[3] ~= "" and ("|cffc8a46e" .. d[3] .. "|r") or "", tostring(d[4]))
         end
-        AddSection(tt, "drops", "Выпадает с", lines)
+        AddSection(tt, "drops", T("Dropped by"), lines)
         added = true
     end
 
@@ -375,7 +406,7 @@ local function Process(tt, data)
                 shown[#shown + 1] = ("%s|cffffd100%s|r |cff8a8a99(%d)|r  %s%s"):format(ProfIcon(prof), prof, #list, table.concat(ex, ", "), #list > 3 and "..." or "")
             end
         end
-        AddSection(tt, "recipes", "Используется в рецептах", shown, #recipes)
+        AddSection(tt, "recipes", T("Used in recipes"), shown, #recipes)
         added = true
     end
 
@@ -389,19 +420,19 @@ local function Process(tt, data)
         end)
         for i, e in ipairs(quests) do
             local mark, col
-            if e.active and e.complete then mark, col = "|cff5cff8a[сдать]|r ", "|cff5cff8a"
-            elseif e.active then mark, col = "|cff5cff8a[в журнале]|r ", "|cffffffff"
-            else mark, col = "|cff8a8a99[нет в журнале]|r ", "|cff9a9aa8" end
+            if e.active and e.complete then mark, col = "|cff5cff8a[" .. T("hand in") .. "]|r ", "|cff5cff8a"
+            elseif e.active then mark, col = "|cff5cff8a[" .. T("in log") .. "]|r ", "|cffffffff"
+            else mark, col = "|cff8a8a99[" .. T("not in log") .. "]|r ", "|cff9a9aa8" end
             local extra = ""
             if e.have and e.need and e.need > 0 then extra = (" |cff999999(%d/%d)|r"):format(e.have, e.need)
             elseif e.level then extra = (" |cff8a8a99(%d)|r"):format(e.level) end
             styled[i] = mark .. col .. e.title .. "|r" .. extra
         end
-        AddSection(tt, "quests", "Нужен для квестов", styled, #quests)
+        AddSection(tt, "quests", T("Needed for quests"), styled, #quests)
         local v
-        if verdict == "keep" then v = "|cffffd24dНЕ ПРОДАВАТЬ|r |cffb0b0c0- он нужен для активного квеста|r"
-        elseif verdict == "turnin" then v = "|cff5cff8aКвест готов|r |cffb0b0c0- сдай его, предмет пока оставь|r"
-        else v = "|cff9a9aa8Активного квеста на него нет - можно продать (пригодится, только если возьмёшь квест позже)|r" end
+        if verdict == "keep" then v = "|cffffd24d" .. T("DO NOT SELL") .. "|r |cffb0b0c0- " .. T("an active quest needs it") .. "|r"
+        elseif verdict == "turnin" then v = "|cff5cff8a" .. T("Quest ready") .. "|r |cffb0b0c0- " .. T("hand it in, keep the item until then") .. "|r"
+        else v = "|cff9a9aa8" .. T("No active quest needs it - safe to sell (only useful if you take the quest later)") .. "|r" end
         tt:AddLine(v, 1, 1, 1, true)
         added = true
     end
@@ -409,7 +440,7 @@ local function Process(tt, data)
     if added then
         tt:Show() -- resize
     end
-    tt.iuiItem, tt.iuiLines = link, tt:NumLines()
+    tt.iuiItem, tt.iuiLines, tt.iuiCtrl = link, tt:NumLines(), ctrl
 end
 
 local function ClearMarks(tt)
@@ -468,7 +499,7 @@ end
 local function ToggleAddon()
     IUI_DB.enabled = not Enabled()
     UpdateButton()
-    print(TITLE .. ": " .. (Enabled() and "|cff33ff33включён|r" or "|cffff4444выключен|r"))
+    print(TITLE .. ": " .. (Enabled() and ("|cff33ff33" .. T("enabled") .. "|r") or ("|cffff4444" .. T("disabled") .. "|r")))
 end
 
 local function CreateMinimapButton()
@@ -504,8 +535,8 @@ local function CreateMinimapButton()
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("ItemUseInfo")
-        GameTooltip:AddLine(Enabled() and "Включён (клик — выключить)" or "Выключен (клик — включить)", 1, 1, 1)
-        GameTooltip:AddLine("Перетащите, чтобы сдвинуть", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine(Enabled() and T("Enabled (click to turn off)") or T("Disabled (click to turn on)"), 1, 1, 1)
+        GameTooltip:AddLine(T("Drag to move"), 0.6, 0.6, 0.6)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -524,6 +555,22 @@ local function CreateMinimapButton()
     PlaceButton()
     UpdateButton()
 end
+
+
+-- Re-run the tooltip when Ctrl is pressed or released (the "Dropped by" section needs Ctrl)
+local ctrlWatcher = CreateFrame("Frame")
+pcall(ctrlWatcher.RegisterEvent, ctrlWatcher, "MODIFIER_STATE_CHANGED")
+ctrlWatcher:SetScript("OnEvent", function(_, _, key)
+    if key ~= "LCTRL" and key ~= "RCTRL" then return end
+    local tt = GameTooltip
+    if not (tt and tt:IsShown() and tt.iuiItem) then return end
+    local ok = tt.RefreshData and pcall(tt.RefreshData, tt)
+    if not ok then
+        local o = tt:GetOwner()
+        local h = o and o.GetScript and o:GetScript("OnEnter")
+        if h then pcall(h, o) end
+    end
+end)
 
 ---------------------------------------------------------------------
 -- Events and slash command
@@ -548,7 +595,7 @@ local function Init()
         local ok2, e2 = pcall(CreateMinimapButton)
         if not ok2 then print(TITLE .. " |cffff5555ошибка кнопки:|r " .. tostring(e2)) end
     end
-    print(TITLE .. " загружен. /iui — вкл/выкл.")
+    print(TITLE .. " " .. T("loaded. /iui turns it on/off."))
 end
 
 local f = CreateFrame("Frame")

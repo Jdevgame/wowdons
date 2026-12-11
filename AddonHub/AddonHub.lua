@@ -10,6 +10,17 @@
 local ADDON = ...
 AddonHub = AddonHub or {}
 
+local T = AddonLang.New({ ru = {
+    ["Configuration"] = "Настройки",
+    ["Addons"] = "Аддоны",
+    ["No addons registered"] = "Нет зарегистрированных аддонов",
+    ["Click: turn addons on/off, open their settings"] = "Клик: включить/выключить аддоны, открыть их настройки",
+    ["Drag: move this icon"] = "Перетащите, чтобы сдвинуть значок",
+    ["Language: English"] = "Language: English",
+    ["Language: Russian"] = "Язык: Русский",
+    ["Switch language (the interface reloads)"] = "Сменить язык (интерфейс перезагрузится)",
+} })
+
 local entries, order = {}, {}
 local db, button, panel
 local rows = {}
@@ -50,7 +61,7 @@ local function NewRow(i)
     row.gear:SetHighlightTexture("Interface\\Buttons\\UI-OptionsButton")
     row.gear:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Configuration")
+        GameTooltip:SetText(T("Configuration"))
         GameTooltip:Show()
     end)
     row.gear:SetScript("OnLeave", GameTooltip_Hide)
@@ -87,7 +98,7 @@ Refresh = function()
         row:Show()
     end
     for i = #order + 1, #rows do rows[i]:Hide() end
-    panel:SetSize(PANEL_W, 44 + math.max(#order, 1) * ROW_H)
+    panel:SetSize(PANEL_W, 44 + math.max(#order, 1) * ROW_H + 26)
     panel.empty:SetShown(#order == 0)
 end
 
@@ -102,10 +113,24 @@ local function CreatePanel()
     end
     panel.title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     panel.title:SetPoint("TOP", 0, -10)
-    panel.title:SetText("Addons")
+    panel.title:SetText(T("Addons"))
     panel.empty = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     panel.empty:SetPoint("TOP", 0, -40)
-    panel.empty:SetText("No addons registered")
+    panel.empty:SetText(T("No addons registered"))
+    panel.lang = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    panel.lang:SetSize(PANEL_W - 20, 20)
+    panel.lang:SetPoint("BOTTOM", 0, 8)
+    panel.lang:SetScript("OnClick", function()
+        AddonLang.Set(AddonLang.Get() == "ru" and "en" or "ru")
+        ReloadUI()
+    end)
+    panel.lang:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(T("Switch language (the interface reloads)"))
+        GameTooltip:Show()
+    end)
+    panel.lang:SetScript("OnLeave", GameTooltip_Hide)
+    panel.lang:SetText(AddonLang.Get() == "ru" and "Язык: Русский" or "Language: English")
     panel:Hide()
     if UISpecialFrames then table.insert(UISpecialFrames, "AddonHubPanel") end
     panel:SetScript("OnShow", Refresh)
@@ -150,9 +175,9 @@ local function CreateButton()
     button:SetScript("OnClick", TogglePanel)
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("Addons")
-        GameTooltip:AddLine("Click: turn addons on/off, open their settings", 1, 1, 1)
-        GameTooltip:AddLine("Drag: move this icon", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine(T("Addons"))
+        GameTooltip:AddLine(T("Click: turn addons on/off, open their settings"), 1, 1, 1)
+        GameTooltip:AddLine(T("Drag: move this icon"), 0.6, 0.6, 0.6)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", GameTooltip_Hide)
@@ -185,7 +210,8 @@ SLASH_ADDONHUB1 = "/ahub"
 SlashCmdList["ADDONHUB"] = function(msg)
     if not db then return end
     msg = (msg or ""):lower():match("^%s*(%S*)") or ""
-    if msg == "hide" then db.hidden = true; button:Hide()
+    if msg == "ru" or msg == "en" then AddonLang.Set(msg); ReloadUI()
+    elseif msg == "hide" then db.hidden = true; button:Hide()
     elseif msg == "show" then db.hidden = false; button:Show()
     else TogglePanel() end
 end

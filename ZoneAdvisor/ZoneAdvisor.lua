@@ -1,4 +1,59 @@
 local ADDON = ...
+local T = AddonLang.New({ ru = {
+    ["Mobs of level %d-%d"] = "Мобы уровня %d-%d",
+    ["Skill %d-%d"] = "Навык %d-%d",
+    ["Skill is maxed"] = "Навык максимальный",
+    ["maxed"] = "максимум",
+    ["good zone"] = "хорошая зона",
+    ["no zone"] = "нет зоны",
+    ["wrong zone"] = "не та зона",
+    ["low reward"] = "малая награда",
+    ["orange"] = "оранжевые",
+    ["red"] = "красные",
+    ["grey"] = "серые",
+    ["poor"] = "слабые",
+    ["so-so"] = "так себе",
+    ["quests "] = "квесты ",
+    ["Zones for your level"] = "Зоны для вашего уровня",
+    ["drop ~%.2g%%"] = "дроп ~%.2g%%",
+    ["drop"] = "дроп",
+    ["vendor"] = "торговец",
+    ["map marker set:"] = "маркер на карте поставлен:",
+    ["map marker not available here, coordinates:"] = "маркер недоступен, координаты:",
+    ["Recipes in "] = "Рецепты: ",
+    ["Nothing here for your professions."] = "Здесь ничего для ваших профессий.",
+    ["  (yours)"] = "  (ваша)",
+    ["Hold Shift: other professions (%d)"] = "Shift: другие профессии (%d)",
+    ["Click: full list and map marker"] = "Клик: полный список и маркер на карте",
+    ["Click a recipe to put a marker on the map where it comes from."] = "Клик по рецепту ставит маркер на карте там, откуда он берётся.",
+    ["Show other professions"] = "Показать другие профессии",
+    ["Click: set a map marker"] = "Клик: поставить маркер",
+    ["Recipes: "] = "Рецепты: ",
+    ["lvl "] = "ур. ",
+    ["Unknown zone"] = "Неизвестная зона",
+    ["not zone-based"] = "не зависит от зоны",
+    ["Good zones for this skill:"] = "Подходящие зоны для навыка:",
+    ["Skill is at its cap - train the next rank."] = "Навык на пределе - выучите следующий ранг.",
+    ["Quests"] = "Квесты",
+    ["Questing at level "] = "Квесты на уровне ",
+    ["Level progress: %d%% (%d%% left)"] = "Прогресс уровня: %d%% (осталось %d%%)",
+    ["Recipes"] = "Рецепты",
+    ["none for you - click for all"] = "для вас нет - клик: все",
+    ["for your professions"] = "для ваших профессий",
+    ["Mining"] = "Горное дело",
+    ["Herbalism"] = "Травничество",
+    ["Skinning"] = "Снятие шкур",
+    ["Fishing"] = "Рыбная ловля",
+    ["Cooking"] = "Кулинария",
+    ["First Aid"] = "Первая помощь",
+    ["Show these rows:"] = "Показывать строки:",
+    ["Lock panel position"] = "Закрепить панель",
+    ["Reset position"] = "Сбросить положение",
+    ["locked"] = "закреплено",
+    ["unlocked (drag to move)"] = "откреплено (перетащите)",
+    ["Cooking does not depend on a zone: skill comes from recipes and ingredients."] = "Кулинария не зависит от зоны: навык растёт от рецептов и ингредиентов.",
+    ["First Aid does not depend on a zone: craft bandages from cloth."] = "Первая помощь не зависит от зоны: делайте бинты из ткани.",
+} })
 local TITLE = "|cff33ccffZoneAdvisor|r"
 
 local COLORS = {
@@ -77,7 +132,7 @@ local function EvalGather(key, skill, zoneId)
     local header
     if key == "skinning" then
         local lo, hi = SkinBand(skill)
-        header = ("Mobs of level %d-%d"):format(lo, hi)
+        header = (T("Mobs of level %d-%d")):format(lo, hi)
         for id, z in pairs(ZA_Zones) do
             if AllowedFor(z, fac) and z.min <= hi and z.max >= lo then list[#list + 1] = id end
         end
@@ -86,19 +141,19 @@ local function EvalGather(key, skill, zoneId)
         local brackets = ZA_Brackets[key] or {}
         for _, b in ipairs(brackets) do
             if skill >= b[1] and skill < b[2] then
-                header = ("Skill %d-%d"):format(b[1], b[2] - 1)
+                header = (T("Skill %d-%d")):format(b[1], b[2] - 1)
                 for _, id in ipairs(b[3]) do
                     if ZA_Zones[id] and AllowedFor(ZA_Zones[id], fac) then list[#list + 1] = id end
                 end
             end
         end
     end
-    if skill >= 300 then return "idle", "maxed", {}, "Skill is maxed" end
+    if skill >= 300 then return "idle", T("maxed"), {}, T("Skill is maxed") end
     local here = false
     for _, id in ipairs(list) do if id == zoneId then here = true end end
-    if here then return "good", "good zone", list, header end
-    if not zoneId then return "idle", "no zone", list, header end
-    return "bad", "wrong zone", list, header
+    if here then return "good", T("good zone"), list, header end
+    if not zoneId then return "idle", T("no zone"), list, header end
+    return "bad", T("wrong zone"), list, header
 end
 
 local function EvalQuests(level, zoneId)
@@ -106,10 +161,10 @@ local function EvalQuests(level, zoneId)
     local trivial = level - (GetQuestGreenRange and GetQuestGreenRange() or 7)
     local function state(z)
         if level >= z.min - 1 and level <= z.max then return "good" end
-        if level < z.min - 1 and level >= z.min - 3 then return "ok", "orange" end
-        if level < z.min - 3 then return "bad", "red" end
-        if z.max >= trivial then return "ok", "low reward" end
-        return "bad", "grey"
+        if level < z.min - 1 and level >= z.min - 3 then return "ok", T("orange") end
+        if level < z.min - 3 then return "bad", T("red") end
+        if z.max >= trivial then return "ok", T("low reward") end
+        return "bad", T("grey")
     end
     local list = {}
     for id, z in pairs(ZA_Zones) do
@@ -122,10 +177,10 @@ local function EvalQuests(level, zoneId)
         SortByCenter(all, level)
         for i = 1, math.min(3, #all) do list[i] = all[i] end
     end
-    if not zoneId then return "idle", "no zone", list, "Zones for your level" end
+    if not zoneId then return "idle", T("no zone"), list, T("Zones for your level") end
     local st, why = state(ZA_Zones[zoneId])
-    local texts = { good = "good zone", ok = why or "so-so", bad = "quests " .. (why or "poor") }
-    return st, texts[st], list, "Zones for your level"
+    local texts = { good = T("good zone"), ok = why or T("so-so"), bad = T("quests ") .. (why or T("poor")) }
+    return st, texts[st], list, T("Zones for your level")
 end
 
 ---------------------------------------------------------------------
@@ -391,8 +446,8 @@ local function GroupRecipes(info, includeOthers)
 end
 
 local function SourceText(e)
-    if e[4] == "D" then return (e[5] and e[5] > 0) and ("drop ~%.2g%%"):format(e[5]) or "drop" end
-    return "vendor"
+    if e[4] == "D" then return (e[5] and e[5] > 0) and (T("drop ~%.2g%%")):format(e[5]) or T("drop") end
+    return T("vendor")
 end
 
 local function SetWaypoint(zoneId, e)
@@ -405,22 +460,22 @@ local function SetWaypoint(zoneId, e)
             if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then C_SuperTrack.SetSuperTrackedUserWaypoint(true) end
         end)
     end
-    print(TITLE, ok and "map marker set:" or "map marker not available here, coordinates:",
+    print(TITLE, ok and T("map marker set:") or T("map marker not available here, coordinates:"),
         ("%s - %s (%s %.1f, %.1f)"):format(e[2], e[8] or "?", ZoneName(zoneId), x, y))
 end
 
 local function RecipeTooltip(tt, info, zoneId)
     local shift = IsShiftKeyDown and IsShiftKeyDown()
-    tt:AddLine("Recipes in " .. ZoneName(zoneId), 1, 0.82, 0)
+    tt:AddLine(T("Recipes in ") .. ZoneName(zoneId), 1, 0.82, 0)
     local byProf, order = GroupRecipes(info, shift)
     if info.mineCount == 0 then
-        tt:AddLine("Nothing here for your professions.", 0.7, 0.7, 0.7)
+        tt:AddLine(T("Nothing here for your professions."), 0.7, 0.7, 0.7)
     end
     for _, prof in ipairs(order) do
         local mineProf = info.mine[prof:lower()]
         local list, cap = byProf[prof], mineProf and 10 or 3
         tt:AddLine(" ")
-        if mineProf then tt:AddLine(prof .. "  (yours)", 0.3, 1, 0.5) else tt:AddLine(prof, 0.55, 0.55, 0.65) end
+        if mineProf then tt:AddLine(prof .. T("  (yours)"), 0.3, 1, 0.5) else tt:AddLine(prof, 0.55, 0.55, 0.65) end
         for i = 1, math.min(#list, cap) do
             local e = list[i]
             local r, g, b = 1, 1, 1
@@ -431,9 +486,9 @@ local function RecipeTooltip(tt, info, zoneId)
     end
     tt:AddLine(" ")
     if not shift and info.otherCount > 0 then
-        tt:AddLine(("Hold Shift: other professions (%d)"):format(info.otherCount), 0.6, 0.6, 0.8)
+        tt:AddLine((T("Hold Shift: other professions (%d)")):format(info.otherCount), 0.6, 0.6, 0.8)
     end
-    tt:AddLine("Click: full list and map marker", 0.6, 0.6, 0.8)
+    tt:AddLine(T("Click: full list and map marker"), 0.6, 0.6, 0.8)
 end
 
 -- Click window: every recipe is a button that puts a marker on the map
@@ -465,14 +520,14 @@ local function CreateRecipeWindow()
     close:SetPoint("TOPRIGHT", -2, -2)
     local hint = recWin:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     hint:SetPoint("TOPLEFT", 14, -36)
-    hint:SetText("Click a recipe to put a marker on the map where it comes from.")
+    hint:SetText(T("Click a recipe to put a marker on the map where it comes from."))
 
     local cb = CreateFrame("CheckButton", nil, recWin, "UICheckButtonTemplate")
     cb:SetSize(24, 24)
     cb:SetPoint("TOPLEFT", 10, -52)
     local cbText = recWin:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     cbText:SetPoint("LEFT", cb, "RIGHT", 2, 0)
-    cbText:SetText("Show other professions")
+    cbText:SetText(T("Show other professions"))
     cb:SetScript("OnClick", function(self)
         db.showOtherRecipes = self:GetChecked() and true or false
         RefreshRecipeWindow()
@@ -513,7 +568,7 @@ local function RecipeButton(i)
         GameTooltip:AddLine(e[2], 1, 0.82, 0)
         GameTooltip:AddLine(e[3] .. " - " .. SourceText(e), 0.7, 0.7, 0.7)
         GameTooltip:AddLine(("%s at %.1f, %.1f"):format(e[8] or "?", e[6] or 0, e[7] or 0), 1, 1, 1)
-        GameTooltip:AddLine("Click: set a map marker", 0.3, 1, 0.5)
+        GameTooltip:AddLine(T("Click: set a map marker"), 0.3, 1, 0.5)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", GameTooltip_Hide)
@@ -526,7 +581,7 @@ RefreshRecipeWindow = function()
     if not recWin or not recWin:IsShown() then return end
     local zoneId = recWin.zoneId
     local info = RecipesHere(zoneId)
-    recWin.title:SetText("Recipes: " .. (zoneId and ZoneName(zoneId) or "?"))
+    recWin.title:SetText(T("Recipes: ") .. (zoneId and ZoneName(zoneId) or "?"))
     recWin.cb:SetChecked(db.showOtherRecipes and true or false)
     local n, y = 0, 0
     local function Line(text, r, g, b)
@@ -544,9 +599,9 @@ RefreshRecipeWindow = function()
     end
     if info then
         local byProf, order = GroupRecipes(info, db.showOtherRecipes)
-        if #order == 0 then Line("Nothing here for your professions.", 0.7, 0.7, 0.7) end
+        if #order == 0 then Line(T("Nothing here for your professions."), 0.7, 0.7, 0.7) end
         for _, prof in ipairs(order) do
-            Line(prof .. (info.mine[prof:lower()] and "  (yours)" or ""),
+            Line(prof .. (info.mine[prof:lower()] and T("  (yours)") or ""),
                  info.mine[prof:lower()] and 0.3 or 0.6, info.mine[prof:lower()] and 1 or 0.6, info.mine[prof:lower()] and 0.5 or 0.7)
             for _, e in ipairs(byProf[prof]) do
                 n = n + 1
@@ -584,34 +639,34 @@ local function Update()
     -- header: where you are
     if zoneId then
         frame.zone:SetText(ZoneName(zoneId))
-        frame.range:SetText("lvl " .. Range(ZA_Zones[zoneId]))
+        frame.range:SetText(T("lvl ") .. Range(ZA_Zones[zoneId]))
     else
-        frame.zone:SetText((GetZoneText and GetZoneText() ~= "" and GetZoneText()) or "Unknown zone")
+        frame.zone:SetText((GetZoneText and GetZoneText() ~= "" and GetZoneText()) or T("Unknown zone"))
         frame.range:SetText("")
     end
 
     for _, p in ipairs(GetMyProfessions()) do
         local state, status, list, header
         if p.zoneless then
-            state, status, list, header = "idle", "not zone-based", {}, ZA_ZonelessNote[p.key]
+            state, status, list, header = "idle", T("not zone-based"), {}, T(ZA_ZonelessNote[p.key])
         else
             state, status, list, header = EvalGather(p.key, p.rank, zoneId)
         end
         shown = shown + 1
         local frac = (p.maxRank and p.maxRank > 0) and (p.rank / p.maxRank) or 0
-        local text = (state == "good" and "good zone") or status
+        local text = (state == "good" and T("good zone")) or status
         SetRow(shown, state, p.icon, p.name, text, ("%d/%d"):format(p.rank, p.maxRank), frac, function(tt)
             tt:AddLine(p.name .. " " .. p.rank .. "/" .. p.maxRank, 1, 0.82, 0)
             tt:AddLine(status, COLORS[state][1], COLORS[state][2], COLORS[state][3])
             if header then tt:AddLine(header, 0.7, 0.7, 0.7, true) end
             if #list > 0 then
                 tt:AddLine(" ")
-                tt:AddLine("Good zones for this skill:", 0.2, 0.8, 1)
+                tt:AddLine(T("Good zones for this skill:"), 0.2, 0.8, 1)
                 ZoneLines(tt, list, zoneId, 9)
             end
             if p.rank >= p.maxRank and p.maxRank < 300 then
                 tt:AddLine(" ")
-                tt:AddLine("Skill is at its cap - train the next rank.", 1, 0.5, 0.2)
+                tt:AddLine(T("Skill is at its cap - train the next rank."), 1, 0.5, 0.2)
             end
         end)
     end
@@ -621,11 +676,11 @@ local function Update()
     shown = shown + 1
     local xp, xpMax = UnitXP and UnitXP("player") or 0, UnitXPMax and UnitXPMax("player") or 0
     local xpFrac = (xpMax and xpMax > 0) and (xp / xpMax) or 0
-    SetRow(shown, state, QUEST_ICON, "Quests", status, "lvl " .. level, xpFrac, function(tt)
-        tt:AddLine("Questing at level " .. level, 1, 0.82, 0)
+    SetRow(shown, state, QUEST_ICON, T("Quests"), status, T("lvl ") .. level, xpFrac, function(tt)
+        tt:AddLine(T("Questing at level ") .. level, 1, 0.82, 0)
         tt:AddLine(status, COLORS[state][1], COLORS[state][2], COLORS[state][3])
         if zoneId then tt:AddLine(ZoneName(zoneId) .. " (" .. Range(ZA_Zones[zoneId]) .. ")", 0.7, 0.7, 0.7) end
-        if xpMax and xpMax > 0 then tt:AddLine(("Level progress: %d%% (%d%% left)"):format(xpFrac * 100, 100 - math.floor(xpFrac * 100)), 0.6, 0.6, 1) end
+        if xpMax and xpMax > 0 then tt:AddLine((T("Level progress: %d%% (%d%% left)")):format(xpFrac * 100, 100 - math.floor(xpFrac * 100)), 0.6, 0.6, 1) end
         if #list > 0 and state ~= "good" then
             tt:AddLine(" ")
             tt:AddLine(header .. ":", 0.2, 0.8, 1)
@@ -639,9 +694,9 @@ local function Update()
         local info = RecipesHere(zoneId)
         if info then
             shown = shown + 1
-            local state, status = "idle", "none for you - click for all"
-            if info.mineCount > 0 then state, status = "good", "for your professions" end
-            SetRow(shown, state, RECIPE_ICON, "Recipes", status, tostring(info.mineCount), 0,
+            local state, status = "idle", T("none for you - click for all")
+            if info.mineCount > 0 then state, status = "good", T("for your professions") end
+            SetRow(shown, state, RECIPE_ICON, T("Recipes"), status, tostring(info.mineCount), 0,
                 function(tt) RecipeTooltip(tt, info, zoneId) end,
                 function() ToggleRecipeWindow(zoneId) end)
         end
@@ -767,7 +822,7 @@ local function CreateConfigWindow()
     line:SetColorTexture(0.30, 0.38, 0.55, 0.8)
     local hint = cfg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     hint:SetPoint("TOPLEFT", 14, -48)
-    hint:SetText("Show these rows:")
+    hint:SetText(T("Show these rows:"))
 
     cfg.checks = {}
     for i, r in ipairs(CFG_ROWS) do
@@ -783,7 +838,7 @@ local function CreateConfigWindow()
         ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         local fs = cfg:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         fs:SetPoint("LEFT", ic, "RIGHT", 8, 0)
-        fs:SetText(label)
+        fs:SetText(T(label))
         cb:SetScript("OnClick", function(self)
             db.hidden = db.hidden or {}
             db.hidden[key] = (not self:GetChecked()) or nil
@@ -797,14 +852,14 @@ local function CreateConfigWindow()
     lock:SetPoint("BOTTOMLEFT", 12, 40)
     local lockText = cfg:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     lockText:SetPoint("LEFT", lock, "RIGHT", 4, 0)
-    lockText:SetText("Lock panel position")
+    lockText:SetText(T("Lock panel position"))
     lock:SetScript("OnClick", function(self) db.locked = self:GetChecked() and true or false end)
     cfg.lock = lock
 
     local reset = CreateFrame("Button", nil, cfg, "UIPanelButtonTemplate")
     reset:SetSize(110, 22)
     reset:SetPoint("BOTTOMLEFT", 14, 12)
-    reset:SetText("Reset position")
+    reset:SetText(T("Reset position"))
     reset:SetScript("OnClick", function()
         db.point = nil
         frame:ClearAllPoints()
@@ -853,7 +908,7 @@ SlashCmdList["ZONEADVISOR"] = function(msg)
     if not db then return end
     if msg == "lock" or msg == "unlock" then
         db.locked = (msg == "lock")
-        print(TITLE, db.locked and "locked" or "unlocked (drag to move)")
+        print(TITLE, db.locked and T("locked") or T("unlocked (drag to move)"))
     elseif msg == "config" or msg == "options" then
         ToggleConfig()
     elseif msg == "reset" then

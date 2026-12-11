@@ -32,6 +32,37 @@ local panel, panelTitle, mmButton, config
 local buttons = {}
 local pendingApply = false
 
+local T = AddonLang.New({ ru = {
+    ["In combat - buttons will update when combat ends."] = "В бою - кнопки обновятся после боя.",
+    ["Random Emotion: a new fitting emote each click"] = "Random Emotion: новый подходящий эмоут при каждом клике",
+    ["Your race: "] = "Ваша раса: ",
+    ["Saved. %d button(s) active."] = "Сохранено. Активных кнопок: %d.",
+    ["Name"] = "Название",
+    ["Macro  (e.g. /wave  then  /say Thank you!)"] = "Макрос  (например /wave  затем  /say Спасибо!)",
+    ["Clear this slot"] = "Очистить слот",
+    ["Random Emotion"] = "Random Emotion",
+    ["Adds a fitting emote (e.g. a wave for \"hi\") that is picked anew on every click."] = "Добавляет подходящий эмоут (например, помахать на «привет»), выбираемый заново при каждом клике.",
+    ["Racial accent on /say"] = "Расовый акцент в /say",
+    ["One phrase per line. {m} = your text, {p} = its ! ? . ending. Picked at random."] = "Одна фраза в строке. {m} = ваш текст, {p} = его окончание ! ? . Выбирается случайно.",
+    ["Defaults"] = "По умолчанию",
+    ["Lock panel position"] = "Закрепить панель",
+    ["Save"] = "Сохранить",
+    ["Save & Close"] = "Сохранить и закрыть",
+    ["Can't toggle the panel in combat."] = "Нельзя переключить панель в бою.",
+    ["Left-click: configure buttons"] = "Левый клик: настройка кнопок",
+    ["Right-click: show/hide panel"] = "Правый клик: показать/скрыть панель",
+    ["Drag: move this icon"] = "Перетащите, чтобы сдвинуть значок",
+    ["Not in combat."] = "Только вне боя.",
+    ["Panel position reset."] = "Положение панели сброшено.",
+    ["Minimap icon "] = "Значок у миникарты: ",
+    ["/qe - open config | /qe show | hide | lock | unlock | reset | minimap"] = "/qe - настройки | /qe show | hide | lock | unlock | reset | minimap",
+    ["hidden"] = "скрыт",
+    ["shown"] = "показан",
+    ["This slot already has an emote (%s).\nRandom Emotion picks a different fitting emote on every click and would REPLACE yours.\n\nOverride it?"] = "В этом слоте уже есть эмоут (%s).\nRandom Emotion выбирает другой подходящий эмоут при каждом клике и ЗАМЕНИТ ваш.\n\nПерезаписать?",
+    ["Panel locked."] = "Панель закреплена.",
+    ["Panel unlocked."] = "Панель откреплена.",
+} })
+
 local function Print(msg)
   print("|cff33ff99Quick Emotes|r: " .. msg)
 end
@@ -248,7 +279,7 @@ end
 local function ApplyButtons()
   if InCombatLockdown() then
     pendingApply = true
-    Print("In combat - buttons will update when combat ends.")
+    Print(T("In combat - buttons will update when combat ends."))
     return
   end
   pendingApply = false
@@ -368,7 +399,7 @@ local function CreatePanel()
       GameTooltip:SetOwner(self, "ANCHOR_TOP")
       GameTooltip:AddLine(self.slot.name, 1, 1, 1)
       GameTooltip:AddLine(self.slot.macro, 0.8, 0.8, 0.8, true)
-      if self.slot.random then GameTooltip:AddLine("Random Emotion: a new fitting emote each click", 0.3, 0.9, 0.5, true) end
+      if self.slot.random then GameTooltip:AddLine(T("Random Emotion: a new fitting emote each click"), 0.3, 0.9, 0.5, true) end
       GameTooltip:Show()
     end)
     b:SetScript("OnLeave", GameTooltip_Hide)
@@ -430,7 +461,7 @@ local function LoadConfigFields()
 
   local race, raceName = PlayerRace()
   config.accentOn:SetChecked(db.accentOn)
-  config.accentRace:SetText("Your race: " .. raceName)
+  config.accentRace:SetText(T("Your race: ") .. raceName)
   config.accentBox:SetText(table.concat(GetTemplates() or {}, "\n"))
   config.accentDefaults:SetScript("OnClick", function()
     config.accentBox:SetText(table.concat(RACE_ACCENTS[race] or {}, "\n"))
@@ -469,6 +500,7 @@ local function AskOverride(row, after)
     if after then after() end
     return
   end
+  StaticPopupDialogs["QUICKEMOTES_OVERRIDE_EMOTE"].text = T("This slot already has an emote (%s).\nRandom Emotion picks a different fitting emote on every click and would REPLACE yours.\n\nOverride it?")
   StaticPopup_Show("QUICKEMOTES_OVERRIDE_EMOTE", found, nil, { row = row, after = after })
 end
 
@@ -507,7 +539,7 @@ DoSaveConfigFields = function()
   ApplyButtons()
   local n = 0
   for i = 1, MAX_SLOTS do if IsActive(db.slots[i]) then n = n + 1 end end
-  Print(("Saved. %d button(s) active."):format(n))
+  Print((T("Saved. %d button(s) active.")):format(n))
 end
 
 local function CreateConfig()
@@ -545,10 +577,10 @@ local function CreateConfig()
 
   local hName = config:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   hName:SetPoint("TOPLEFT", 48, -46)
-  hName:SetText("Name")
+  hName:SetText(T("Name"))
   local hMacro = config:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   hMacro:SetPoint("TOPLEFT", 196, -46)
-  hMacro:SetText("Macro  (e.g. /wave  then  /say Thank you!)")
+  hMacro:SetText(T("Macro  (e.g. /wave  then  /say Thank you!)"))
 
   config.rows = {}
   for i = 1, MAX_SLOTS do
@@ -581,7 +613,7 @@ local function CreateConfig()
     end)
     clear:SetScript("OnEnter", function(self)
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      GameTooltip:SetText("Clear this slot")
+      GameTooltip:SetText(T("Clear this slot"))
       GameTooltip:Show()
     end)
     clear:SetScript("OnLeave", GameTooltip_Hide)
@@ -591,7 +623,7 @@ local function CreateConfig()
     random:SetPoint("TOPLEFT", 76, y - 22)
     local randomText = config:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     randomText:SetPoint("LEFT", random, "RIGHT", 0, 0)
-    randomText:SetText("Random Emotion")
+    randomText:SetText(T("Random Emotion"))
     local row = { name = name, macro = macro, random = random }
     random:SetScript("OnClick", function(self)
       if self:GetChecked() then
@@ -607,8 +639,8 @@ local function CreateConfig()
     end)
     random:SetScript("OnEnter", function(self)
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      GameTooltip:SetText("Random Emotion")
-      GameTooltip:AddLine("Adds a fitting emote (e.g. a wave for \"hi\") that is picked anew on every click.", 1, 1, 1, true)
+      GameTooltip:SetText(T("Random Emotion"))
+      GameTooltip:AddLine(T("Adds a fitting emote (e.g. a wave for \"hi\") that is picked anew on every click."), 1, 1, 1, true)
       GameTooltip:Show()
     end)
     random:SetScript("OnLeave", GameTooltip_Hide)
@@ -622,7 +654,7 @@ local function CreateConfig()
   accOn:SetPoint("TOPLEFT", 20, ACCENT_Y)
   local accText = config:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   accText:SetPoint("LEFT", accOn, "RIGHT", 2, 0)
-  accText:SetText("Racial accent on /say")
+  accText:SetText(T("Racial accent on /say"))
   config.accentOn = accOn
 
   local accRace = config:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -633,7 +665,7 @@ local function CreateConfig()
   accHint:SetPoint("TOPLEFT", 24, ACCENT_Y - 42)
   accHint:SetWidth(165)
   accHint:SetJustifyH("LEFT")
-  accHint:SetText("One phrase per line. {m} = your text, {p} = its ! ? . ending. Picked at random.")
+  accHint:SetText(T("One phrase per line. {m} = your text, {p} = its ! ? . ending. Picked at random."))
 
   local accBox, accEB = CreateMacroBox(config, 330, 70)
   accBox:SetPoint("TOPLEFT", 196, ACCENT_Y + 2)
@@ -642,7 +674,7 @@ local function CreateConfig()
   local accDef = CreateFrame("Button", nil, config, "UIPanelButtonTemplate")
   accDef:SetSize(70, 20)
   accDef:SetPoint("TOPRIGHT", accBox, "BOTTOMRIGHT", 0, -2)
-  accDef:SetText("Defaults")
+  accDef:SetText(T("Defaults"))
   config.accentDefaults = accDef
 
   local lock = CreateFrame("CheckButton", nil, config, "UICheckButtonTemplate")
@@ -650,19 +682,19 @@ local function CreateConfig()
   lock:SetPoint("BOTTOMLEFT", 20, 18)
   local lockText = config:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   lockText:SetPoint("LEFT", lock, "RIGHT", 2, 0)
-  lockText:SetText("Lock panel position")
+  lockText:SetText(T("Lock panel position"))
   config.lock = lock
 
   local saveBtn = CreateFrame("Button", nil, config, "UIPanelButtonTemplate")
   saveBtn:SetSize(100, 24)
   saveBtn:SetPoint("BOTTOMRIGHT", -126, 18)
-  saveBtn:SetText("Save")
+  saveBtn:SetText(T("Save"))
   saveBtn:SetScript("OnClick", SaveConfigFields)
 
   local closeBtn = CreateFrame("Button", nil, config, "UIPanelButtonTemplate")
   closeBtn:SetSize(100, 24)
   closeBtn:SetPoint("BOTTOMRIGHT", -20, 18)
-  closeBtn:SetText("Save & Close")
+  closeBtn:SetText(T("Save & Close"))
   closeBtn:SetScript("OnClick", function()
     SaveConfigFields()
     config:Hide()
@@ -711,7 +743,7 @@ local function CreateMinimapButton()
   mmButton:RegisterForDrag("LeftButton")
   mmButton:SetScript("OnClick", function(_, btn)
     if btn == "RightButton" then
-      if InCombatLockdown() then Print("Can't toggle the panel in combat.") return end
+      if InCombatLockdown() then Print(T("Can't toggle the panel in combat.")) return end
       db.shown = not db.shown
       ApplyButtons()
     else
@@ -731,9 +763,9 @@ local function CreateMinimapButton()
   mmButton:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:AddLine("Quick Emotes", 1, 1, 1)
-    GameTooltip:AddLine("Left-click: configure buttons", 0.8, 0.8, 0.8)
-    GameTooltip:AddLine("Right-click: show/hide panel", 0.8, 0.8, 0.8)
-    GameTooltip:AddLine("Drag: move this icon", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine(T("Left-click: configure buttons"), 0.8, 0.8, 0.8)
+    GameTooltip:AddLine(T("Right-click: show/hide panel"), 0.8, 0.8, 0.8)
+    GameTooltip:AddLine(T("Drag: move this icon"), 0.8, 0.8, 0.8)
     GameTooltip:Show()
   end)
   mmButton:SetScript("OnLeave", GameTooltip_Hide)
@@ -752,25 +784,25 @@ SlashCmdList.QUICKEMOTES = function(msg)
   if cmd == "" or cmd == "config" then
     ToggleConfig()
   elseif cmd == "show" or cmd == "hide" then
-    if InCombatLockdown() then Print("Not in combat.") return end
+    if InCombatLockdown() then Print(T("Not in combat.")) return end
     db.shown = (cmd == "show")
     ApplyButtons()
   elseif cmd == "lock" or cmd == "unlock" then
-    if InCombatLockdown() then Print("Not in combat.") return end
+    if InCombatLockdown() then Print(T("Not in combat.")) return end
     db.locked = (cmd == "lock")
     ApplyButtons()
-    Print("Panel " .. cmd .. "ed.")
+    Print((cmd == "lock") and T("Panel locked.") or T("Panel unlocked."))
   elseif cmd == "reset" then
-    if InCombatLockdown() then Print("Not in combat.") return end
+    if InCombatLockdown() then Print(T("Not in combat.")) return end
     db.point = nil
     RestorePosition()
-    Print("Panel position reset.")
+    Print(T("Panel position reset."))
   elseif cmd == "minimap" then
     db.minimap.hide = not db.minimap.hide
     mmButton:SetShown(not db.minimap.hide)
-    Print("Minimap icon " .. (db.minimap.hide and "hidden" or "shown") .. ".")
+    Print(T("Minimap icon ") .. (db.minimap.hide and T("hidden") or T("shown")) .. ".")
   else
-    Print("/qe - open config | /qe show | hide | lock | unlock | reset | minimap")
+    Print(T("/qe - open config | /qe show | hide | lock | unlock | reset | minimap"))
   end
 end
 
@@ -799,7 +831,7 @@ events:SetScript("OnEvent", function(self, event, arg1)
         icon = "Interface\\AddOns\\QuickEmotes\\icon",
         isEnabled = function() return db.shown end,
         setEnabled = function(on)
-          if InCombatLockdown() then Print("Not in combat.") return end
+          if InCombatLockdown() then Print(T("Not in combat.")) return end
           db.shown = on
           ApplyButtons()
         end,
