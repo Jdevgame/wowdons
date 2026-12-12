@@ -193,19 +193,26 @@ end
 
 -- Returns entries { title, level, active, complete, have, need } and a verdict:
 -- "keep" (an active quest still needs it), "turnin" (objective done, hand it in), "sell" (no active quest)
-local function IsQuestClassItem(itemID)
-    local classID
-    if C_Item and C_Item.GetItemInfoInstant then
-        local ok, _, _, _, _, _, c = pcall(C_Item.GetItemInfoInstant, itemID)
-        if ok then classID = c end
-    elseif GetItemInfoInstant then
-        local _, _, _, _, _, c = GetItemInfoInstant(itemID)
-        classID = c
+-- Quest items: item class 12, bind type 4, or a "Quest Item" line in the tooltip
+-- (some quest items, e.g. Kravel's Crate, are filed as consumables)
+local function IsQuestClassItem(itemID, tt)
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local ok, _, _, _, _, _, c = pcall(instant, itemID)
+    if ok and c == 12 then return true end
+    local ok2, info = pcall(function() return select(14, GetItemInfo(itemID)) end)
+    if ok2 and info == 4 then return true end
+    local qline = ITEM_BIND_QUEST or "Quest Item"
+    local name = tt and tt.GetName and tt:GetName()
+    if name then
+        for i = 2, math.min(tt:NumLines(), 8) do
+            local fs = _G[name .. "TextLeft" .. i]
+            if fs and fs:GetText() == qline then return true end
+        end
     end
-    return classID == 12
+    return false
 end
 
-local function QuestsFor(itemID, itemName)
+local function QuestsFor(itemID, itemName, tt)
     local log = QuestLogTitles()
     local entries, byTitle = {}, {}
     local static = IUI_StaticQuests and IUI_StaticQuests[itemID]
@@ -263,7 +270,7 @@ local function QuestsFor(itemID, itemName)
     end
 
     -- nothing found: look for the item name in the quest log (titles, any objective text, quest text)
-    if #entries == 0 and itemName and itemName ~= "" and itemID and IsQuestClassItem(itemID) then
+    if #entries == 0 and itemName and itemName ~= "" and itemID and IsQuestClassItem(itemID, tt) then
         local lname = itemName:lower()
         local function has(s) return s and s:lower():find(lname, 1, true) end
         local function add(title)
@@ -452,7 +459,7 @@ local function Process(tt, data)
         added = true
     end
 
-    local quests, verdict = QuestsFor(itemID, name)
+    local quests, verdict = QuestsFor(itemID, name, tt)
     if #quests > 0 then
         local styled = {}
         -- quests in the log first
@@ -479,7 +486,7 @@ local function Process(tt, data)
         added = true
     elseif itemID then
         -- quest item that the quest database does not link to any quest
-        if IsQuestClassItem(itemID) then
+        if IsQuestClassItem(itemID, tt) then
             tt:AddLine("|cffffd24d" .. T("DO NOT SELL") .. "|r |cffb0b0c0- " .. T("quest item, keep it (quest not in the database)") .. "|r", 1, 1, 1, true)
             added = true
         end
