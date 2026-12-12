@@ -15,6 +15,8 @@ local T = AddonLang.New({ ru = {
     ["Only tracked quests"] = "Только отслеживаемые квесты",
     ["Set map marker at the next stop"] = "Ставить маркер на карте на следующей точке",
     ["Lock position"] = "Закрепить окно",
+    ["Finish the quest here"] = "Выполните квест здесь",
+    ["Right-click to skip"] = "ПКМ: пропустить",
     ["Show travel button"] = "Показывать кнопку ускорения",
     ["Click: summon a mount"] = "Нажмите: призвать скакуна",
     ["Click: cast %s"] = "Нажмите: %s",
@@ -47,6 +49,7 @@ local routeKey = ""
 local dirty = true
 local markerKey, markerPlaced
 local flashUntil = 0
+local hold -- { id, done }: we reached this stop and wait until the quest there is finished or skipped
 
 ---------------------------------------------------------------------
 -- Quest data (all calls guarded: the client API differs between builds)
@@ -212,6 +215,15 @@ local function Rebuild()
         route, totalYards = stops, 0
     end
     current = 1
+    if hold then
+        for i, st in ipairs(route) do
+            if st.id == hold.id then
+                table.remove(route, i)
+                table.insert(route, 1, st)
+                break
+            end
+        end
+    end
     local keyParts = {}
     for _, s in ipairs(stops) do keyParts[#keyParts + 1] = s.id .. (s.done and "d" or "") end
     table.sort(keyParts)
@@ -432,7 +444,7 @@ end
 ---------------------------------------------------------------------
 local function Skip()
     local s = route[current]
-    if s then visited[s.id] = GetTime() + SKIP_SECONDS; dirty = true end
+    if s then visited[s.id] = GetTime() + SKIP_SECONDS; hold = nil; dirty = true end
 end
 
 local function ShowTooltip(self)
@@ -516,11 +528,32 @@ local function CreateFrameUI()
         if dirty then Rebuild(); ApplyMarker(); RefreshMap() end
         if travelDirty then RefreshTravel() end
         local s = route[current]
+        if hold then
+            -- waiting at a stop: release when the quest changed state (finished / handed in) or vanished
+            local held
+            for _, st in ipairs(route) do if st.id == hold.id then held = st; break end end
+            if not held then
+                hold = nil; dirty = true
+            elseif held.done ~= hold.done then
+                hold = nil; dirty = true
+            else
+                s = held
+            end
+        end
         if not s then
             arrow:SetAlpha(0.25)
             nameText:SetText("|cff8a8a99" .. T("No quests to route") .. "|r")
             distText:SetText("")
             stepText:SetText("")
+            return
+        end
+        local suffix = s.done and ("  |cff5cff8a[" .. T("turn in") .. "]|r") or ""
+        nameText:SetText(s.title .. suffix)
+        if hold then
+            arrow:SetVertexColor(1, 1, 1)
+            arrow:SetAlpha(0.3)
+            distText:SetText("|cffffd24d" .. T("Finish the quest here") .. "|r")
+            stepText:SetText(T("Right-click to skip"))
             return
         end
         if GetTime() < flashUntil then
@@ -530,8 +563,6 @@ local function CreateFrameUI()
             arrow:SetVertexColor(1, 1, 1)
             arrow:SetAlpha(1)
         end
-        local suffix = s.done and ("  |cff5cff8a[" .. T("turn in") .. "]|r") or ""
-        nameText:SetText(s.title .. suffix)
         stepText:SetText(T("Stop %d of %d"):format(current, #route))
         local px, py = PlayerXY(routeMap)
         if not px then
@@ -545,8 +576,7 @@ local function CreateFrameUI()
         local facing = GetPlayerFacing and GetPlayerFacing()
         if facing then arrow:SetRotation(atan2(-dx, -dy) - facing) end
         if d < ARRIVE then
-            visited[s.id] = GetTime() + SKIP_SECONDS
-            dirty = true
+            hold = { id = s.id, done = s.done }
             if db.alert then
                 flashUntil = GetTime() + 2
                 pcall(PlaySound, (SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_COMPLETE) or 619)
@@ -614,7 +644,7 @@ local function ToggleConfig()
     end
     Btn("Reset position", 14, 40, function() db.point = nil; PlaceFrame() end)
     Btn("Skip this stop", 156, 40, Skip)
-    Btn("Rebuild route", 14, 12, function() wipe(visited); dirty = true end)
+    Btn("Rebuild route", 14, 12, function() wipe(visited); hold = nil; dirty = true end)
 end
 
 ---------------------------------------------------------------------
@@ -676,7 +706,7 @@ SlashCmdList["QUESTROUTE"] = function(msg)
     elseif msg == "skip" then
         Skip()
     elseif msg == "refresh" then
-        wipe(visited); dirty = true
+        wipe(visited); hold = nil; dirty = true
     elseif msg == "debug" then
         local mapID = CurrentMap()
         local n = 0
