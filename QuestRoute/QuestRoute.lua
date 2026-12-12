@@ -15,6 +15,8 @@ local T = AddonLang.New({ ru = {
     ["Only tracked quests"] = "Только отслеживаемые квесты",
     ["Set map marker at the next stop"] = "Ставить маркер на карте на следующей точке",
     ["Lock position"] = "Закрепить окно",
+    ["Alert when a stop is reached"] = "Сигнал при прибытии в точку",
+    ["Arrived: %s"] = "Прибыли: %s",
     ["Show route on the world map"] = "Показывать маршрут на карте мира",
     ["Reset position"] = "Сбросить позицию",
     ["Skip this stop"] = "Пропустить точку",
@@ -29,7 +31,7 @@ local ARRIVE = 25        -- yards: closer than this counts as "reached"
 local SKIP_SECONDS = 120 -- how long a reached / skipped stop stays out of the route
 local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
 
-local DEFAULTS = { shown = true, tracked = true, marker = false, locked = false, worldmap = true }
+local DEFAULTS = { shown = true, tracked = true, marker = false, locked = false, worldmap = true, alert = true }
 local db
 
 local frame, arrow, nameText, distText, stepText, hintText
@@ -38,6 +40,7 @@ local visited = {}
 local routeKey = ""
 local dirty = true
 local markerKey, markerPlaced
+local flashUntil = 0
 
 ---------------------------------------------------------------------
 -- Quest data (all calls guarded: the client API differs between builds)
@@ -423,7 +426,13 @@ local function CreateFrameUI()
             stepText:SetText("")
             return
         end
-        arrow:SetAlpha(1)
+        if GetTime() < flashUntil then
+            arrow:SetVertexColor(0.3, 1, 0.4)
+            arrow:SetAlpha(0.5 + 0.5 * math.abs(math.sin(GetTime() * 8)))
+        else
+            arrow:SetVertexColor(1, 1, 1)
+            arrow:SetAlpha(1)
+        end
         local suffix = s.done and ("  |cff5cff8a[" .. T("turn in") .. "]|r") or ""
         nameText:SetText(s.title .. suffix)
         stepText:SetText(T("Stop %d of %d"):format(current, #route))
@@ -441,6 +450,13 @@ local function CreateFrameUI()
         if d < ARRIVE then
             visited[s.id] = GetTime() + SKIP_SECONDS
             dirty = true
+            if db.alert then
+                flashUntil = GetTime() + 2
+                pcall(PlaySound, (SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_COMPLETE) or 619)
+                if RaidNotice_AddMessage and RaidWarningFrame and ChatTypeInfo then
+                    pcall(RaidNotice_AddMessage, RaidWarningFrame, T("Arrived: %s"):format(s.title), ChatTypeInfo["RAID_WARNING"])
+                end
+            end
         end
     end)
     frame:SetShown(db.shown)
@@ -466,7 +482,7 @@ end
 local function ToggleConfig()
     if cfg then cfg:SetShown(not cfg:IsShown()); return end
     cfg = CreateFrame("Frame", "QuestRouteConfig", UIParent, "BackdropTemplate")
-    cfg:SetSize(300, 230)
+    cfg:SetSize(300, 258)
     cfg:SetPoint("CENTER")
     cfg:SetFrameStrata("DIALOG")
     cfg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
@@ -486,6 +502,7 @@ local function ToggleConfig()
     MakeCheck(cfg, -40, "Only tracked quests", "tracked", function() dirty = true end)
     MakeCheck(cfg, -68, "Set map marker at the next stop", "marker", function() markerKey = nil; ApplyMarker() end)
     MakeCheck(cfg, -96, "Lock position", "locked")
+    MakeCheck(cfg, -152, "Alert when a stop is reached", "alert")
     MakeCheck(cfg, -124, "Show route on the world map", "worldmap", function() HideMapRoute(); RefreshMap() end)
 
     local function Btn(label, x, y, fn)
