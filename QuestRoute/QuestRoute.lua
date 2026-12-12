@@ -277,7 +277,7 @@ local function HideMapRoute()
     for _, d in ipairs(mapDots) do d.tex:Hide(); d.num:Hide() end
 end
 
-local function RefreshMap()
+local function RefreshMapImpl()
     if not db then return end
     if not (WorldMapFrame and WorldMapFrame.GetCanvas and WorldMapFrame:IsShown()) then return end
     if not db.worldmap or not frame or not frame:IsShown() or #route == 0
@@ -340,6 +340,12 @@ local function RefreshMap()
         end
     end
     for i = used + 1, #mapDots do mapDots[i].tex:Hide(); mapDots[i].num:Hide() end
+end
+
+local lastMapErr
+local function RefreshMap()
+    local ok, err = pcall(RefreshMapImpl)
+    lastMapErr = (not ok) and tostring(err) or nil
 end
 
 local mapHooked = false
@@ -718,6 +724,14 @@ SlashCmdList["QUESTROUTE"] = function(msg)
             "route", #route,
             "GetQuestsOnMap", tostring(C_QuestLog.GetQuestsOnMap ~= nil),
             "GetNextWaypoint", tostring(C_QuestLog.GetNextWaypoint ~= nil))
+        local shownMap
+        if WorldMapFrame and WorldMapFrame.GetMapID then shownMap = WorldMapFrame:GetMapID() end
+        local canvas = WorldMapFrame and WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas()
+        print(TITLE, "WorldMapFrame", tostring(WorldMapFrame ~= nil), "shown", tostring(WorldMapFrame and WorldMapFrame:IsShown()),
+            "map shown/route", tostring(shownMap), tostring(routeMap),
+            "canvas", canvas and ("%dx%d"):format(canvas:GetWidth(), canvas:GetHeight()) or "nil",
+            "lines", #mapLines, "dots", #mapDots, "hooked", tostring(mapHooked),
+            "worldmap opt", tostring(db.worldmap), "error", tostring(lastMapErr))
     else
         db.shown = not frame:IsShown()
         frame:SetShown(db.shown)
