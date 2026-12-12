@@ -384,7 +384,7 @@ local function CreateFrameUI()
     arrow = frame:CreateTexture(nil, "ARTWORK")
     arrow:SetSize(52, 52)
     arrow:SetPoint("LEFT", 12, 0)
-    arrow:SetTexture("Interface\\Minimap\\ROTATING-MINIMAPARROW")
+    arrow:SetTexture("Interface\\AddOns\\QuestRoute\\arrow")
 
     nameText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     nameText:SetPoint("TOPLEFT", arrow, "TOPRIGHT", 8, 2)
@@ -401,6 +401,7 @@ local function CreateFrameUI()
 
     for _, fs in ipairs({ nameText, distText, stepText }) do
         local path, size = fs:GetFont()
+        if AddonLang.Get() == "ru" then path = "Fonts\\ARIALN.TTF" end -- the default font has no Cyrillic glyphs on non-Russian clients
         if path then fs:SetFont(path, size, "OUTLINE") end
         fs:SetShadowOffset(1, -1)
         fs:SetShadowColor(0, 0, 0, 1)
