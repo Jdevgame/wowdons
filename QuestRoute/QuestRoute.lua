@@ -15,6 +15,12 @@ local T = AddonLang.New({ ru = {
     ["Only tracked quests"] = "Только отслеживаемые квесты",
     ["Set map marker at the next stop"] = "Ставить маркер на карте на следующей точке",
     ["Lock position"] = "Закрепить окно",
+    ["Show travel button"] = "Показывать кнопку ускорения",
+    ["Click: summon a mount"] = "Нажмите: призвать скакуна",
+    ["Click: cast %s"] = "Нажмите: %s",
+    ["Nothing to speed up travel"] = "Нечем ускорить путь",
+    ["Already mounted or in travel form"] = "Уже верхом или в походной форме",
+    ["Speeds up travel. You still have to move yourself."] = "Ускоряет путь. Бежать всё равно нужно самому.",
     ["Alert when a stop is reached"] = "Сигнал при прибытии в точку",
     ["Arrived: %s"] = "Прибыли: %s",
     ["Show route on the world map"] = "Показывать маршрут на карте мира",
@@ -31,7 +37,7 @@ local ARRIVE = 25        -- yards: closer than this counts as "reached"
 local SKIP_SECONDS = 120 -- how long a reached / skipped stop stays out of the route
 local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
 
-local DEFAULTS = { shown = true, tracked = true, marker = false, locked = false, worldmap = true, alert = true }
+local DEFAULTS = { shown = true, tracked = true, marker = false, locked = false, worldmap = true, alert = true, travel = true }
 local db
 
 local frame, arrow, nameText, distText, stepText, hintText
@@ -333,6 +339,95 @@ local function HookMap()
 end
 
 ---------------------------------------------------------------------
+-- Travel button: a secure button (your click is needed for every cast) that uses
+-- the fastest travel option you have: mount first, then Ghost Wolf / Cheetah / Travel Form / Sprint.
+---------------------------------------------------------------------
+local TRAVEL_SPELLS = { 2645, 5118, 783, 2983 } -- Ghost Wolf, Aspect of the Cheetah, Travel Form, Sprint
+local travelBtn, travelDirty = nil, true
+
+local function SpellName(id)
+    if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(id) end
+    return (GetSpellInfo(id))
+end
+local function SpellIcon(id)
+    if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(id) end
+    return GetSpellTexture and GetSpellTexture(id)
+end
+local function SpellKnown(id)
+    if IsPlayerSpell then return IsPlayerSpell(id) end
+    return IsSpellKnown and IsSpellKnown(id)
+end
+local function HasAura(id)
+    if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+        local ok, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
+        return ok and a ~= nil
+    end
+    return false
+end
+local function HaveMount()
+    if not (C_MountJournal and C_MountJournal.SummonByID and C_MountJournal.GetMountIDs and C_MountJournal.GetMountInfoByID) then return false end
+    local ok, ids = pcall(C_MountJournal.GetMountIDs)
+    if not ok or type(ids) ~= "table" then return false end
+    for _, id in ipairs(ids) do
+        local ok2, _, _, _, _, _, _, _, _, _, _, collected = pcall(C_MountJournal.GetMountInfoByID, id)
+        if ok2 and collected then return true end
+    end
+    return false
+end
+
+-- returns macro, icon, tooltip text
+local function BestTravel()
+    if IsMounted and IsMounted() then return nil, nil, T("Already mounted or in travel form") end
+    if HaveMount() then
+        return "/run C_MountJournal.SummonByID(0)", "Interface\\Icons\\Ability_Mount_RidingHorse", T("Click: summon a mount")
+    end
+    for _, id in ipairs(TRAVEL_SPELLS) do
+        if SpellKnown(id) then
+            if HasAura(id) then return nil, SpellIcon(id), T("Already mounted or in travel form") end
+            local name = SpellName(id)
+            if name then return "/cast " .. name, SpellIcon(id), T("Click: cast %s"):format(name) end
+        end
+    end
+    return nil, nil, T("Nothing to speed up travel")
+end
+
+local travelTip = ""
+local function RefreshTravel()
+    if not travelBtn then return end
+    if InCombatLockdown() then travelDirty = true; return end
+    travelDirty = false
+    travelBtn:SetShown(db.travel and true or false)
+    local macro, icon, tip = BestTravel()
+    travelTip = tip or ""
+    travelBtn:SetAttribute("type", "macro")
+    travelBtn:SetAttribute("macrotext", macro or "")
+    travelBtn.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+    travelBtn.icon:SetDesaturated(macro == nil)
+    travelBtn.icon:SetAlpha(macro and 1 or 0.5)
+end
+
+local function CreateTravelButton()
+    travelBtn = CreateFrame("Button", "QuestRouteTravel", frame, "SecureActionButtonTemplate")
+    travelBtn:SetSize(36, 36)
+    travelBtn:SetPoint("LEFT", frame, "RIGHT", 4, 0)
+    travelBtn:RegisterForClicks("AnyUp")
+    pcall(travelBtn.RegisterForClicks, travelBtn, "AnyUp", "AnyDown")
+    travelBtn.icon = travelBtn:CreateTexture(nil, "ARTWORK")
+    travelBtn.icon:SetAllPoints()
+    local hl = travelBtn:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.2)
+    travelBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine(T("Quest route"), 0.36, 0.78, 1)
+        GameTooltip:AddLine(travelTip, 1, 1, 1)
+        GameTooltip:AddLine(T("Speeds up travel. You still have to move yourself."), 0.6, 0.6, 0.6)
+        GameTooltip:Show()
+    end)
+    travelBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    RefreshTravel()
+end
+
+---------------------------------------------------------------------
 -- Arrow frame
 ---------------------------------------------------------------------
 local function Skip()
@@ -419,6 +514,7 @@ local function CreateFrameUI()
         if acc < 0.05 then return end
         acc = 0
         if dirty then Rebuild(); ApplyMarker(); RefreshMap() end
+        if travelDirty then RefreshTravel() end
         local s = route[current]
         if not s then
             arrow:SetAlpha(0.25)
@@ -461,6 +557,7 @@ local function CreateFrameUI()
         end
     end)
     frame:SetShown(db.shown)
+    CreateTravelButton()
 end
 
 ---------------------------------------------------------------------
@@ -483,7 +580,7 @@ end
 local function ToggleConfig()
     if cfg then cfg:SetShown(not cfg:IsShown()); return end
     cfg = CreateFrame("Frame", "QuestRouteConfig", UIParent, "BackdropTemplate")
-    cfg:SetSize(300, 258)
+    cfg:SetSize(300, 286)
     cfg:SetPoint("CENTER")
     cfg:SetFrameStrata("DIALOG")
     cfg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
@@ -504,6 +601,7 @@ local function ToggleConfig()
     MakeCheck(cfg, -68, "Set map marker at the next stop", "marker", function() markerKey = nil; ApplyMarker() end)
     MakeCheck(cfg, -96, "Lock position", "locked")
     MakeCheck(cfg, -152, "Alert when a stop is reached", "alert")
+    MakeCheck(cfg, -180, "Show travel button", "travel", function() RefreshTravel() end)
     MakeCheck(cfg, -124, "Show route on the world map", "worldmap", function() HideMapRoute(); RefreshMap() end)
 
     local function Btn(label, x, y, fn)
@@ -551,8 +649,12 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         if arg1 == ADDON then Init() end
     elseif event == "PLAYER_LOGIN" then
         Init()
+    elseif event == "PLAYER_REGEN_ENABLED" or event == "SPELLS_CHANGED" or event == "UNIT_AURA"
+        or event == "NEW_MOUNT_ADDED" or event == "PLAYER_MOUNT_DISPLAY_CHANGED" or event == "COMPANION_UPDATE" then
+        travelDirty = true
     else
         dirty = true
+        travelDirty = true
         if db then HookMap() end
     end
 end)
@@ -560,6 +662,10 @@ for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "QUEST_LOG_UPDATE", "QUEST_
     "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
+for _, e in ipairs({ "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "NEW_MOUNT_ADDED", "PLAYER_MOUNT_DISPLAY_CHANGED", "COMPANION_UPDATE" }) do
+    pcall(ev.RegisterEvent, ev, e)
+end
+pcall(ev.RegisterUnitEvent, ev, "UNIT_AURA", "player")
 
 SLASH_QUESTROUTE1 = "/qr"
 SlashCmdList["QUESTROUTE"] = function(msg)
