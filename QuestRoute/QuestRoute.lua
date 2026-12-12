@@ -39,7 +39,7 @@ local ARRIVE = 25        -- yards: closer than this counts as "reached"
 local SKIP_SECONDS = 120 -- how long a reached / skipped stop stays out of the route
 local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
 
-local DEFAULTS = { shown = true, tracked = true, marker = false, locked = false, worldmap = true, alert = true, travel = true }
+local DEFAULTS = { shown = true, tracked = false, marker = false, locked = false, worldmap = true, alert = true, travel = true }
 local db
 
 local frame, arrow, nameText, distText, stepText, hintText
@@ -719,6 +719,10 @@ local function Init()
     QuestRouteDB = QuestRouteDB or {}
     db = QuestRouteDB
     for k, v in pairs(DEFAULTS) do if db[k] == nil then db[k] = v end end
+    if not db.allQuestsDefault then -- 1.4.5: route through all quests by default (the old default was "tracked only")
+        db.allQuestsDefault = true
+        db.tracked = false
+    end
 
     CreateFrameUI()
     if AddonHub then
