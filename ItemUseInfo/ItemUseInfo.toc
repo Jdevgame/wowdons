@@ -6,7 +6,7 @@
 ## Author: Lena
 ## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
 ## OptionalDeps: AddonHub
-## Version: 1.6.0
+## Version: 1.6.1
 ## SavedVariables: IUI_DB
 
 Lang.lua

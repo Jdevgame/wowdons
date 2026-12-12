@@ -15,6 +15,7 @@ local T = AddonLang.New({ ru = {
     ["DO NOT SELL"] = "НЕ ПРОДАВАТЬ",
     ["an active quest needs it"] = "он нужен для активного квеста",
     ["Quest ready"] = "Квест готов",
+    ["quest item, keep it (quest not in the database)"] = "квестовый предмет, оставь (квеста нет в базе)",
     ["hand it in, keep the item until then"] = "сдай его, предмет пока оставь",
     ["No active quest needs it - safe to sell (only useful if you take the quest later)"] = "Активного квеста на него нет - можно продать (пригодится, только если возьмёшь квест позже)",
     ["enabled"] = "включён",
@@ -435,6 +436,20 @@ local function Process(tt, data)
         else v = "|cff9a9aa8" .. T("No active quest needs it - safe to sell (only useful if you take the quest later)") .. "|r" end
         tt:AddLine(v, 1, 1, 1, true)
         added = true
+    elseif itemID then
+        -- quest item that the quest database does not link to any quest
+        local classID
+        if C_Item and C_Item.GetItemInfoInstant then
+            local ok, _, _, _, _, _, c = pcall(C_Item.GetItemInfoInstant, itemID)
+            if ok then classID = c end
+        elseif GetItemInfoInstant then
+            local _, _, _, _, _, c = GetItemInfoInstant(itemID)
+            classID = c
+        end
+        if classID == 12 then
+            tt:AddLine("|cffffd24d" .. T("DO NOT SELL") .. "|r |cffb0b0c0- " .. T("quest item, keep it (quest not in the database)") .. "|r", 1, 1, 1, true)
+            added = true
+        end
     end
 
     if added then
