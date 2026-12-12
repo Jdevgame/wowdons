@@ -15,6 +15,7 @@ local T = AddonLang.New({ ru = {
     ["Only tracked quests"] = "Только отслеживаемые квесты",
     ["Set map marker at the next stop"] = "Ставить маркер на карте на следующей точке",
     ["Lock position"] = "Закрепить окно",
+    ["Show route on the world map"] = "Показывать маршрут на карте мира",
     ["Reset position"] = "Сбросить позицию",
     ["Skip this stop"] = "Пропустить точку",
     ["Rebuild route"] = "Пересчитать маршрут",
@@ -28,7 +29,7 @@ local ARRIVE = 25        -- yards: closer than this counts as "reached"
 local SKIP_SECONDS = 120 -- how long a reached / skipped stop stays out of the route
 local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
 
-local DEFAULTS = { shown = true, tracked = true, marker = false, locked = false }
+local DEFAULTS = { shown = true, tracked = true, marker = false, locked = false, worldmap = true }
 local db
 
 local frame, arrow, nameText, distText, stepText, hintText
@@ -245,6 +246,90 @@ local function ApplyMarker()
 end
 
 ---------------------------------------------------------------------
+-- Route on the world map
+---------------------------------------------------------------------
+local mapOverlay
+local mapLines, mapDots = {}, {}
+
+local function HideMapRoute()
+    for _, l in ipairs(mapLines) do l:Hide() end
+    for _, d in ipairs(mapDots) do d.tex:Hide(); d.num:Hide() end
+end
+
+local function RefreshMap()
+    if not db then return end
+    if not (WorldMapFrame and WorldMapFrame.GetCanvas and WorldMapFrame:IsShown()) then return end
+    if not db.worldmap or not frame or not frame:IsShown() or #route == 0
+        or WorldMapFrame:GetMapID() ~= routeMap then
+        HideMapRoute()
+        return
+    end
+    local canvas = WorldMapFrame:GetCanvas()
+    if not mapOverlay then
+        mapOverlay = CreateFrame("Frame", nil, canvas)
+        mapOverlay:SetAllPoints(canvas)
+        mapOverlay:SetFrameLevel(canvas:GetFrameLevel() + 100)
+    end
+    local W, H = canvas:GetWidth(), canvas:GetHeight()
+    local pts = {}
+    local px, py = PlayerXY(routeMap)
+    if px then pts[#pts + 1] = { x = px, y = py, player = true } end
+    for i, s in ipairs(route) do pts[#pts + 1] = { x = s.x, y = s.y, n = i, done = s.done } end
+
+    for i = 1, #pts - 1 do
+        local l = mapLines[i]
+        if not l then
+            l = mapOverlay:CreateLine(nil, "ARTWORK")
+            l:SetThickness(3)
+            mapLines[i] = l
+        end
+        local a, b = pts[i], pts[i + 1]
+        l:SetColorTexture(0.36, 0.78, 1, 0.85)
+        l:SetStartPoint("TOPLEFT", mapOverlay, a.x * W, -a.y * H)
+        l:SetEndPoint("TOPLEFT", mapOverlay, b.x * W, -b.y * H)
+        l:Show()
+    end
+    for i = #pts, #mapLines do if i >= #pts then mapLines[i]:Hide() end end
+
+    local used = 0
+    for _, p in ipairs(pts) do
+        if p.n then
+            used = used + 1
+            local d = mapDots[used]
+            if not d then
+                d = {}
+                d.tex = mapOverlay:CreateTexture(nil, "OVERLAY")
+                d.tex:SetSize(20, 20)
+                local mask = mapOverlay:CreateMaskTexture()
+                mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+                mask:SetAllPoints(d.tex)
+                d.tex:AddMaskTexture(mask)
+                d.num = mapOverlay:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                mapDots[used] = d
+            end
+            if p.n == current then d.tex:SetColorTexture(1, 0.82, 0.3, 1)
+            elseif p.done then d.tex:SetColorTexture(0.36, 1, 0.54, 1)
+            else d.tex:SetColorTexture(0.2, 0.5, 0.85, 1) end
+            d.tex:ClearAllPoints()
+            d.tex:SetPoint("CENTER", mapOverlay, "TOPLEFT", p.x * W, -p.y * H)
+            d.num:ClearAllPoints()
+            d.num:SetPoint("CENTER", d.tex, "CENTER", 0, 0)
+            d.num:SetText(p.n)
+            d.tex:Show(); d.num:Show()
+        end
+    end
+    for i = used + 1, #mapDots do mapDots[i].tex:Hide(); mapDots[i].num:Hide() end
+end
+
+local mapHooked = false
+local function HookMap()
+    if mapHooked or not (WorldMapFrame and WorldMapFrame.HookScript) then return end
+    mapHooked = true
+    WorldMapFrame:HookScript("OnShow", RefreshMap)
+    pcall(hooksecurefunc, WorldMapFrame, "OnMapChanged", RefreshMap)
+end
+
+---------------------------------------------------------------------
 -- Arrow frame
 ---------------------------------------------------------------------
 local function Skip()
@@ -287,18 +372,11 @@ local function CreateFrameUI()
     frame = CreateFrame("Frame", "QuestRouteFrame", UIParent, "BackdropTemplate")
     frame:SetSize(210, 84)
     frame:SetFrameStrata("MEDIUM")
-    frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-    frame:SetBackdropColor(0.05, 0.06, 0.09, 0.85)
-    frame:SetBackdropBorderColor(0.2, 0.25, 0.35, 1)
     frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetClampedToScreen(true)
     PlaceFrame()
-
-    local stripe = frame:CreateTexture(nil, "ARTWORK")
-    stripe:SetColorTexture(0.36, 0.78, 1, 1)
-    stripe:SetPoint("TOPLEFT"); stripe:SetPoint("BOTTOMLEFT"); stripe:SetWidth(3)
 
     arrow = frame:CreateTexture(nil, "ARTWORK")
     arrow:SetSize(52, 52)
@@ -318,6 +396,13 @@ local function CreateFrameUI()
     stepText:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 76, 6)
     stepText:SetJustifyH("LEFT")
 
+    for _, fs in ipairs({ nameText, distText, stepText }) do
+        local path, size = fs:GetFont()
+        if path then fs:SetFont(path, size, "OUTLINE") end
+        fs:SetShadowOffset(1, -1)
+        fs:SetShadowColor(0, 0, 0, 1)
+    end
+
     frame:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
     frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); SavePos() end)
     frame:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then Skip() end end)
@@ -329,7 +414,7 @@ local function CreateFrameUI()
         acc = acc + elapsed
         if acc < 0.05 then return end
         acc = 0
-        if dirty then Rebuild(); ApplyMarker() end
+        if dirty then Rebuild(); ApplyMarker(); RefreshMap() end
         local s = route[current]
         if not s then
             arrow:SetAlpha(0.25)
@@ -381,7 +466,7 @@ end
 local function ToggleConfig()
     if cfg then cfg:SetShown(not cfg:IsShown()); return end
     cfg = CreateFrame("Frame", "QuestRouteConfig", UIParent, "BackdropTemplate")
-    cfg:SetSize(300, 200)
+    cfg:SetSize(300, 230)
     cfg:SetPoint("CENTER")
     cfg:SetFrameStrata("DIALOG")
     cfg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
@@ -401,6 +486,7 @@ local function ToggleConfig()
     MakeCheck(cfg, -40, "Only tracked quests", "tracked", function() dirty = true end)
     MakeCheck(cfg, -68, "Set map marker at the next stop", "marker", function() markerKey = nil; ApplyMarker() end)
     MakeCheck(cfg, -96, "Lock position", "locked")
+    MakeCheck(cfg, -124, "Show route on the world map", "worldmap", function() HideMapRoute(); RefreshMap() end)
 
     local function Btn(label, x, y, fn)
         local b = CreateFrame("Button", nil, cfg, "UIPanelButtonTemplate")
@@ -436,7 +522,8 @@ local function Init()
             config = ToggleConfig,
         })
     end
-    C_Timer.NewTicker(1.5, function() if frame:IsShown() then CheckChanged() end end)
+    HookMap()
+    C_Timer.NewTicker(1.5, function() if frame:IsShown() then CheckChanged() end; RefreshMap() end)
     print(TITLE .. " " .. T("loaded. /qr turns it on/off, /qr config opens settings."))
 end
 
@@ -448,6 +535,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         Init()
     else
         dirty = true
+        if db then HookMap() end
     end
 end)
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "QUEST_LOG_UPDATE", "QUEST_WATCH_LIST_CHANGED",
