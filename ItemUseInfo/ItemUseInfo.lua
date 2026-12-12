@@ -193,6 +193,18 @@ end
 
 -- Returns entries { title, level, active, complete, have, need } and a verdict:
 -- "keep" (an active quest still needs it), "turnin" (objective done, hand it in), "sell" (no active quest)
+local function IsQuestClassItem(itemID)
+    local classID
+    if C_Item and C_Item.GetItemInfoInstant then
+        local ok, _, _, _, _, _, c = pcall(C_Item.GetItemInfoInstant, itemID)
+        if ok then classID = c end
+    elseif GetItemInfoInstant then
+        local _, _, _, _, _, c = GetItemInfoInstant(itemID)
+        classID = c
+    end
+    return classID == 12
+end
+
 local function QuestsFor(itemID, itemName)
     local log = QuestLogTitles()
     local entries, byTitle = {}, {}
@@ -247,6 +259,35 @@ local function QuestsFor(itemID, itemName)
                     end
                 end
             end
+        end
+    end
+
+    -- nothing found: look for the item name in the quest log (titles, any objective text, quest text)
+    if #entries == 0 and itemName and itemName ~= "" and itemID and IsQuestClassItem(itemID) then
+        local lname = itemName:lower()
+        local function has(s) return s and s:lower():find(lname, 1, true) end
+        local function add(title)
+            if not byTitle[title] then
+                local e = { title = title }
+                entries[#entries + 1] = e
+                byTitle[title] = e
+            end
+        end
+        for title, q in pairs(log) do
+            local hit = has(title) or (title:lower() ~= "" and lname:find(title:lower(), 1, true))
+            if not hit and q.id and C_QuestLog then
+                if C_QuestLog.GetQuestObjectives then
+                    local ok, objs = pcall(C_QuestLog.GetQuestObjectives, q.id)
+                    if ok and objs then
+                        for _, o in ipairs(objs) do if has(o.text) then hit = true; break end end
+                    end
+                end
+                if not hit and C_QuestLog.GetQuestLogQuestText then
+                    local ok, desc, obj = pcall(C_QuestLog.GetQuestLogQuestText, q.id)
+                    if ok and (has(desc) or has(obj)) then hit = true end
+                end
+            end
+            if hit then add(title) end
         end
     end
 
@@ -438,15 +479,7 @@ local function Process(tt, data)
         added = true
     elseif itemID then
         -- quest item that the quest database does not link to any quest
-        local classID
-        if C_Item and C_Item.GetItemInfoInstant then
-            local ok, _, _, _, _, _, c = pcall(C_Item.GetItemInfoInstant, itemID)
-            if ok then classID = c end
-        elseif GetItemInfoInstant then
-            local _, _, _, _, _, c = GetItemInfoInstant(itemID)
-            classID = c
-        end
-        if classID == 12 then
+        if IsQuestClassItem(itemID) then
             tt:AddLine("|cffffd24d" .. T("DO NOT SELL") .. "|r |cffb0b0c0- " .. T("quest item, keep it (quest not in the database)") .. "|r", 1, 1, 1, true)
             added = true
         end
