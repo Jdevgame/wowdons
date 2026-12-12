@@ -340,7 +340,8 @@ local function RefreshMapImpl()
     if mapOverlay:GetParent() ~= canvas then mapOverlay:SetParent(canvas) end
     mapOverlay:ClearAllPoints()
     mapOverlay:SetAllPoints(canvas)
-    mapOverlay:SetFrameLevel(canvas:GetFrameLevel() + 100)
+    mapOverlay:SetFrameStrata(host:GetFrameStrata())
+    mapOverlay:SetFrameLevel(math.min(canvas:GetFrameLevel() + 3000, 65000))
     mapOverlay:Show()
     local W, H = canvas:GetWidth(), canvas:GetHeight()
     local pts = {}
@@ -391,7 +392,10 @@ local function RefreshMapImpl()
         end
     end
     for i = used + 1, #mapDots do mapDots[i].tex:Hide(); mapDots[i].num:Hide() end
-    mapStage = ("drawn: %d points, canvas %dx%d, overlay shown=%s"):format(used, W, H, tostring(mapOverlay:IsShown()))
+    mapStage = ("drawn: %d points, canvas %dx%d, overlay shown=%s visible=%s alpha=%.2f strata=%s level=%d | canvas strata=%s level=%d scale=%.2f | line1 shown=%s")
+        :format(used, W, H, tostring(mapOverlay:IsShown()), tostring(mapOverlay:IsVisible()), mapOverlay:GetEffectiveAlpha(),
+            mapOverlay:GetFrameStrata(), mapOverlay:GetFrameLevel(), canvas:GetFrameStrata(), canvas:GetFrameLevel(),
+            canvas:GetEffectiveScale(), tostring(mapLines[1] and mapLines[1]:IsShown()))
 end
 
 local lastMapErr
