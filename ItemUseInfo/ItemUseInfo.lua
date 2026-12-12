@@ -395,7 +395,7 @@ local function Process(tt, data)
             for i = 1, #classes, 2 do
                 lines[#lines + 1] = classes[i] .. (classes[i + 1] and ("   " .. classes[i + 1]) or "")
             end
-            AddSection(tt, "classes", "Могут носить", lines, #classes)
+            AddSection(tt, "classes", T("Can be worn by"), lines, #classes)
         end
         added = true
     end
