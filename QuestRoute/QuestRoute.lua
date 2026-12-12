@@ -1,0 +1,485 @@
+-- QuestRoute: an arrow in the middle of the screen that points to the next stop of the
+-- shortest route through your quests (tracked ones by default) in the current zone.
+local ADDON = ...
+local T = AddonLang.New({ ru = {
+    ["Quest route"] = "Маршрут по квестам",
+    ["No quests to route"] = "Нет квестов для маршрута",
+    ["Position unknown here"] = "Позиция здесь неизвестна",
+    ["%d yd"] = "%d ярд.",
+    ["Stop %d of %d"] = "Точка %d из %d",
+    ["turn in"] = "сдать",
+    ["Right-click: skip this stop"] = "ПКМ: пропустить точку",
+    ["Drag to move"] = "Перетащите, чтобы двигать",
+    ["Total: about %d yd"] = "Всего около %d ярд.",
+    ["QuestRoute settings"] = "Настройки QuestRoute",
+    ["Only tracked quests"] = "Только отслеживаемые квесты",
+    ["Set map marker at the next stop"] = "Ставить маркер на карте на следующей точке",
+    ["Lock position"] = "Закрепить окно",
+    ["Reset position"] = "Сбросить позицию",
+    ["Skip this stop"] = "Пропустить точку",
+    ["Rebuild route"] = "Пересчитать маршрут",
+    ["loaded. /qr turns it on/off, /qr config opens settings."] = "загружен. /qr включает и выключает, /qr config - настройки.",
+    ["shown"] = "показан",
+    ["hidden"] = "скрыт",
+} })
+
+local TITLE = "|cff5cc8ffQuestRoute|r"
+local ARRIVE = 25        -- yards: closer than this counts as "reached"
+local SKIP_SECONDS = 120 -- how long a reached / skipped stop stays out of the route
+local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
+
+local DEFAULTS = { shown = true, tracked = true, marker = false, locked = false }
+local db
+
+local frame, arrow, nameText, distText, stepText, hintText
+local route, current, routeMap = {}, 1, nil
+local visited = {}
+local routeKey = ""
+local dirty = true
+local markerKey, markerPlaced
+
+---------------------------------------------------------------------
+-- Quest data (all calls guarded: the client API differs between builds)
+---------------------------------------------------------------------
+local function CurrentMap()
+    return C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+end
+
+local function PlayerXY(mapID)
+    if not (mapID and C_Map.GetPlayerMapPosition) then return end
+    local ok, p = pcall(C_Map.GetPlayerMapPosition, mapID, "player")
+    if ok and p and p.GetXY then
+        local x, y = p:GetXY()
+        if x and y and (x ~= 0 or y ~= 0) then return x, y end
+    end
+end
+
+local function WorldSize(mapID)
+    local w, h
+    if C_Map.GetMapWorldSize then
+        local ok, a, b = pcall(C_Map.GetMapWorldSize, mapID)
+        if ok then w, h = a, b end
+    end
+    if not w or w <= 0 or not h or h <= 0 then w, h = 1000, 667 end
+    return w, h
+end
+
+local function LogQuestIDs()
+    local ids = {}
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        for i = 1, (C_QuestLog.GetNumQuestLogEntries() or 0) do
+            local info = C_QuestLog.GetInfo(i)
+            if info and not info.isHeader and info.questID and not info.isHidden then
+                ids[#ids + 1] = info.questID
+            end
+        end
+    end
+    return ids
+end
+
+local function IsTracked(qid)
+    local ok, res = pcall(function()
+        if C_QuestLog.GetQuestWatchType then return C_QuestLog.GetQuestWatchType(qid) ~= nil end
+        if C_QuestLog.IsQuestWatched then return C_QuestLog.IsQuestWatched(qid) end
+        return true
+    end)
+    if ok then return res and true or false end
+    return true
+end
+
+local function QuestTitle(qid)
+    local t = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid)
+    return t or ("Quest " .. qid)
+end
+
+local function GatherStops(mapID)
+    local stops, seen = {}, {}
+    local now = GetTime()
+    local function add(qid, x, y)
+        if seen[qid] or not x or not y then return end
+        if visited[qid] and visited[qid] > now then return end
+        if db.tracked and not IsTracked(qid) then return end
+        seen[qid] = true
+        local done = C_QuestLog.IsComplete and C_QuestLog.IsComplete(qid)
+        stops[#stops + 1] = { id = qid, title = QuestTitle(qid), x = x, y = y, done = done and true or false }
+    end
+    local ids = LogQuestIDs()
+    local inLog = {}
+    for _, q in ipairs(ids) do inLog[q] = true end
+
+    if C_QuestLog.GetQuestsOnMap then
+        local ok, list = pcall(C_QuestLog.GetQuestsOnMap, mapID)
+        if ok and type(list) == "table" then
+            for _, q in ipairs(list) do
+                if q.questID and inLog[q.questID] then add(q.questID, q.x, q.y) end
+            end
+        end
+    end
+    if C_QuestLog.GetNextWaypoint then -- quests without a pin on this map
+        for _, qid in ipairs(ids) do
+            if not seen[qid] then
+                local ok, m, x, y = pcall(C_QuestLog.GetNextWaypoint, qid)
+                if ok and m == mapID then add(qid, x, y) end
+            end
+        end
+    end
+    return stops
+end
+
+---------------------------------------------------------------------
+-- Route: nearest neighbour + 2-opt on an open path that starts at the player
+---------------------------------------------------------------------
+local function Solve(stops, sx, sy, w, h)
+    local n = #stops
+    if n <= 1 then return stops, 0 end
+    local function dist(ax, ay, bx, by)
+        local dx, dy = (ax - bx) * w, (ay - by) * h
+        return math.sqrt(dx * dx + dy * dy)
+    end
+    local order, used = {}, {}
+    local cx, cy = sx, sy
+    for k = 1, n do
+        local best, bd
+        for i = 1, n do
+            if not used[i] then
+                local d = dist(cx, cy, stops[i].x, stops[i].y)
+                if not bd or d < bd then best, bd = i, d end
+            end
+        end
+        used[best] = true
+        order[k] = stops[best]
+        cx, cy = stops[best].x, stops[best].y
+    end
+    -- 2-opt: reverse order[i..j] while that shortens the path
+    local improved, guard = true, 0
+    while improved and guard < 50 do
+        improved, guard = false, guard + 1
+        for i = 1, n - 1 do
+            for j = i + 1, n do
+                local px, py = sx, sy
+                if i > 1 then px, py = order[i - 1].x, order[i - 1].y end
+                local a, b = order[i], order[j]
+                local before = dist(px, py, a.x, a.y)
+                local after = dist(px, py, b.x, b.y)
+                local nx = order[j + 1]
+                if nx then
+                    before = before + dist(b.x, b.y, nx.x, nx.y)
+                    after = after + dist(a.x, a.y, nx.x, nx.y)
+                end
+                if after < before - 0.5 then
+                    local lo, hi = i, j
+                    while lo < hi do
+                        order[lo], order[hi] = order[hi], order[lo]
+                        lo, hi = lo + 1, hi - 1
+                    end
+                    improved = true
+                end
+            end
+        end
+    end
+    local total, px, py = 0, sx, sy
+    for _, s in ipairs(order) do
+        total = total + dist(px, py, s.x, s.y)
+        px, py = s.x, s.y
+    end
+    return order, total
+end
+
+local totalYards = 0
+
+local function Rebuild()
+    dirty = false
+    local mapID = CurrentMap()
+    routeMap = mapID
+    if not mapID then route, current = {}, 1; return end
+    local stops = GatherStops(mapID)
+    local w, h = WorldSize(mapID)
+    local px, py = PlayerXY(mapID)
+    if not px and stops[1] then px, py = stops[1].x, stops[1].y end
+    if px then
+        route, totalYards = Solve(stops, px, py, w, h)
+    else
+        route, totalYards = stops, 0
+    end
+    current = 1
+    local keyParts = {}
+    for _, s in ipairs(stops) do keyParts[#keyParts + 1] = s.id .. (s.done and "d" or "") end
+    table.sort(keyParts)
+    routeKey = mapID .. "|" .. table.concat(keyParts, ",")
+end
+
+-- Cheap check: did the set of stops change? (called by a ticker)
+local function CheckChanged()
+    local mapID = CurrentMap()
+    if mapID ~= routeMap then dirty = true; return end
+    if not mapID then return end
+    local stops = GatherStops(mapID)
+    local keyParts = {}
+    for _, s in ipairs(stops) do keyParts[#keyParts + 1] = s.id .. (s.done and "d" or "") end
+    table.sort(keyParts)
+    if mapID .. "|" .. table.concat(keyParts, ",") ~= routeKey then dirty = true end
+end
+
+---------------------------------------------------------------------
+-- Map marker (optional)
+---------------------------------------------------------------------
+local function ApplyMarker()
+    if not db.marker then
+        if markerPlaced then
+            pcall(function() C_Map.ClearUserWaypoint() end)
+            markerPlaced, markerKey = false, nil
+        end
+        return
+    end
+    local s = route[current]
+    if not s or not routeMap then return end
+    local key = s.id .. ":" .. routeMap
+    if key == markerKey then return end
+    local ok = pcall(function()
+        C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(routeMap, s.x, s.y))
+        if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+            C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+        end
+    end)
+    if ok then markerKey, markerPlaced = key, true end
+end
+
+---------------------------------------------------------------------
+-- Arrow frame
+---------------------------------------------------------------------
+local function Skip()
+    local s = route[current]
+    if s then visited[s.id] = GetTime() + SKIP_SECONDS; dirty = true end
+end
+
+local function ShowTooltip(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:AddLine(T("Quest route"), 0.36, 0.78, 1)
+    for i, s in ipairs(route) do
+        local mark = (i == current) and "|cffffd24d>|r " or "   "
+        local extra = s.done and (" |cff5cff8a(" .. T("turn in") .. ")|r") or ""
+        GameTooltip:AddLine(("%s%d. %s%s"):format(mark, i, s.title, extra), 1, 1, 1)
+    end
+    if totalYards > 0 then
+        GameTooltip:AddLine(T("Total: about %d yd"):format(totalYards), 0.6, 0.6, 0.7)
+    end
+    GameTooltip:AddLine(T("Right-click: skip this stop"), 0.6, 0.6, 0.6)
+    GameTooltip:AddLine(T("Drag to move"), 0.6, 0.6, 0.6)
+    GameTooltip:Show()
+end
+
+local function SavePos()
+    local p, _, rp, x, y = frame:GetPoint()
+    db.point = { p, rp, x, y }
+end
+
+local function PlaceFrame()
+    frame:ClearAllPoints()
+    local pt = db.point
+    if pt then
+        frame:SetPoint(pt[1], UIParent, pt[2], pt[3], pt[4])
+    else
+        frame:SetPoint("CENTER", UIParent, "CENTER", 0, 160)
+    end
+end
+
+local function CreateFrameUI()
+    frame = CreateFrame("Frame", "QuestRouteFrame", UIParent, "BackdropTemplate")
+    frame:SetSize(210, 84)
+    frame:SetFrameStrata("MEDIUM")
+    frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    frame:SetBackdropColor(0.05, 0.06, 0.09, 0.85)
+    frame:SetBackdropBorderColor(0.2, 0.25, 0.35, 1)
+    frame:SetMovable(true)
+    frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetClampedToScreen(true)
+    PlaceFrame()
+
+    local stripe = frame:CreateTexture(nil, "ARTWORK")
+    stripe:SetColorTexture(0.36, 0.78, 1, 1)
+    stripe:SetPoint("TOPLEFT"); stripe:SetPoint("BOTTOMLEFT"); stripe:SetWidth(3)
+
+    arrow = frame:CreateTexture(nil, "ARTWORK")
+    arrow:SetSize(52, 52)
+    arrow:SetPoint("LEFT", 12, 0)
+    arrow:SetTexture("Interface\\Minimap\\ROTATING-MINIMAPARROW")
+
+    nameText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    nameText:SetPoint("TOPLEFT", arrow, "TOPRIGHT", 8, 2)
+    nameText:SetPoint("RIGHT", frame, "RIGHT", -8, 0)
+    nameText:SetJustifyH("LEFT"); nameText:SetHeight(28); nameText:SetJustifyV("TOP")
+
+    distText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+    distText:SetPoint("TOPLEFT", nameText, "BOTTOMLEFT", 0, -2)
+    distText:SetJustifyH("LEFT")
+
+    stepText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    stepText:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 76, 6)
+    stepText:SetJustifyH("LEFT")
+
+    frame:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); SavePos() end)
+    frame:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then Skip() end end)
+    frame:SetScript("OnEnter", ShowTooltip)
+    frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    local acc = 0
+    frame:SetScript("OnUpdate", function(_, elapsed)
+        acc = acc + elapsed
+        if acc < 0.05 then return end
+        acc = 0
+        if dirty then Rebuild(); ApplyMarker() end
+        local s = route[current]
+        if not s then
+            arrow:SetAlpha(0.25)
+            nameText:SetText("|cff8a8a99" .. T("No quests to route") .. "|r")
+            distText:SetText("")
+            stepText:SetText("")
+            return
+        end
+        arrow:SetAlpha(1)
+        local suffix = s.done and ("  |cff5cff8a[" .. T("turn in") .. "]|r") or ""
+        nameText:SetText(s.title .. suffix)
+        stepText:SetText(T("Stop %d of %d"):format(current, #route))
+        local px, py = PlayerXY(routeMap)
+        if not px then
+            distText:SetText("|cff8a8a99" .. T("Position unknown here") .. "|r")
+            return
+        end
+        local w, h = WorldSize(routeMap)
+        local dx, dy = (s.x - px) * w, (s.y - py) * h
+        local d = math.sqrt(dx * dx + dy * dy)
+        distText:SetText(T("%d yd"):format(d))
+        local facing = GetPlayerFacing and GetPlayerFacing()
+        if facing then arrow:SetRotation(atan2(-dx, -dy) - facing) end
+        if d < ARRIVE then
+            visited[s.id] = GetTime() + SKIP_SECONDS
+            dirty = true
+        end
+    end)
+    frame:SetShown(db.shown)
+end
+
+---------------------------------------------------------------------
+-- Settings window
+---------------------------------------------------------------------
+local cfg
+local function MakeCheck(parent, y, label, key, onChange)
+    local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    cb:SetPoint("TOPLEFT", 14, y)
+    cb.text = cb.text or cb.Text
+    if cb.text then cb.text:SetText(T(label)) end
+    cb:SetChecked(db[key] and true or false)
+    cb:SetScript("OnClick", function(self)
+        db[key] = self:GetChecked() and true or false
+        if onChange then onChange() end
+    end)
+    return cb
+end
+
+local function ToggleConfig()
+    if cfg then cfg:SetShown(not cfg:IsShown()); return end
+    cfg = CreateFrame("Frame", "QuestRouteConfig", UIParent, "BackdropTemplate")
+    cfg:SetSize(300, 200)
+    cfg:SetPoint("CENTER")
+    cfg:SetFrameStrata("DIALOG")
+    cfg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    cfg:SetBackdropColor(0.05, 0.06, 0.09, 0.95)
+    cfg:SetBackdropBorderColor(0.2, 0.25, 0.35, 1)
+    cfg:SetMovable(true); cfg:EnableMouse(true)
+    cfg:RegisterForDrag("LeftButton")
+    cfg:SetScript("OnDragStart", cfg.StartMoving)
+    cfg:SetScript("OnDragStop", cfg.StopMovingOrSizing)
+
+    local title = cfg:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOP", 0, -12)
+    title:SetText(T("QuestRoute settings"))
+    local close = CreateFrame("Button", nil, cfg, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 2, 2)
+
+    MakeCheck(cfg, -40, "Only tracked quests", "tracked", function() dirty = true end)
+    MakeCheck(cfg, -68, "Set map marker at the next stop", "marker", function() markerKey = nil; ApplyMarker() end)
+    MakeCheck(cfg, -96, "Lock position", "locked")
+
+    local function Btn(label, x, y, fn)
+        local b = CreateFrame("Button", nil, cfg, "UIPanelButtonTemplate")
+        b:SetSize(130, 24)
+        b:SetPoint("BOTTOMLEFT", x, y)
+        b:SetText(T(label))
+        b:SetScript("OnClick", fn)
+        return b
+    end
+    Btn("Reset position", 14, 40, function() db.point = nil; PlaceFrame() end)
+    Btn("Skip this stop", 156, 40, Skip)
+    Btn("Rebuild route", 14, 12, function() wipe(visited); dirty = true end)
+end
+
+---------------------------------------------------------------------
+-- Init, events, slash
+---------------------------------------------------------------------
+local initDone = false
+local function Init()
+    if initDone then return end
+    initDone = true
+    QuestRouteDB = QuestRouteDB or {}
+    db = QuestRouteDB
+    for k, v in pairs(DEFAULTS) do if db[k] == nil then db[k] = v end end
+
+    CreateFrameUI()
+    if AddonHub then
+        AddonHub.Register({
+            id = "QuestRoute", name = "QuestRoute",
+            icon = "Interface\\Icons\\INV_Misc_Map_01",
+            isEnabled = function() return frame:IsShown() end,
+            setEnabled = function(on) db.shown = on; frame:SetShown(on); dirty = true end,
+            config = ToggleConfig,
+        })
+    end
+    C_Timer.NewTicker(1.5, function() if frame:IsShown() then CheckChanged() end end)
+    print(TITLE .. " " .. T("loaded. /qr turns it on/off, /qr config opens settings."))
+end
+
+local ev = CreateFrame("Frame")
+ev:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 == ADDON then Init() end
+    elseif event == "PLAYER_LOGIN" then
+        Init()
+    else
+        dirty = true
+    end
+end)
+for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "QUEST_LOG_UPDATE", "QUEST_WATCH_LIST_CHANGED",
+    "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }) do
+    pcall(ev.RegisterEvent, ev, e)
+end
+
+SLASH_QUESTROUTE1 = "/qr"
+SlashCmdList["QUESTROUTE"] = function(msg)
+    if not db then return end
+    msg = (msg or ""):lower():match("^%s*(%S*)") or ""
+    if msg == "config" then
+        ToggleConfig()
+    elseif msg == "skip" then
+        Skip()
+    elseif msg == "refresh" then
+        wipe(visited); dirty = true
+    elseif msg == "debug" then
+        local mapID = CurrentMap()
+        local n = 0
+        if mapID and C_QuestLog.GetQuestsOnMap then
+            local ok, list = pcall(C_QuestLog.GetQuestsOnMap, mapID)
+            n = ok and type(list) == "table" and #list or -1
+        end
+        print(TITLE, "map", tostring(mapID), "log quests", #LogQuestIDs(), "on map", n,
+            "route", #route,
+            "GetQuestsOnMap", tostring(C_QuestLog.GetQuestsOnMap ~= nil),
+            "GetNextWaypoint", tostring(C_QuestLog.GetNextWaypoint ~= nil))
+    else
+        db.shown = not frame:IsShown()
+        frame:SetShown(db.shown)
+        dirty = true
+        print(TITLE .. ": " .. (db.shown and T("shown") or T("hidden")))
+    end
+end
