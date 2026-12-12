@@ -271,26 +271,73 @@ end
 ---------------------------------------------------------------------
 local mapOverlay
 local mapLines, mapDots = {}, {}
+local RefreshMap
 
 local function HideMapRoute()
     for _, l in ipairs(mapLines) do l:Hide() end
     for _, d in ipairs(mapDots) do d.tex:Hide(); d.num:Hide() end
 end
 
+-- The map may live in a different frame on some clients (e.g. a combined "Map & Quest Log"):
+-- look for any visible frame that has a map canvas.
+local mapHostName
+local hostHooked = {}
+
+local function IsMapHost(f)
+    if type(f) ~= "table" then return false end
+    local ok, res = pcall(function()
+        return f.IsVisible and f:IsVisible() and f.GetMapID and (f.GetCanvas or (f.ScrollContainer and f.ScrollContainer.Child)) and true or false
+    end)
+    return ok and res
+end
+
+local nextScan = 0
+local function FindMapHost()
+    for _, name in ipairs({ "WorldMapFrame", "QuestLogFrame", "QuestMapFrame", "QuestLogMapFrame" }) do
+        local f = _G[name]
+        if IsMapHost(f) then mapHostName = name; return f end
+    end
+    if mapHostName and IsMapHost(_G[mapHostName]) then return _G[mapHostName] end
+    if GetTime() < nextScan then return end
+    nextScan = GetTime() + 4 -- scanning all globals is not free: do it at most every few seconds
+    for name, f in pairs(_G) do
+        if type(name) == "string" and name:find("Map", 1, true) and IsMapHost(f) then
+            mapHostName = name
+            return f
+        end
+    end
+end
+
+local function HostCanvas(host)
+    if host.GetCanvas then return host:GetCanvas() end
+    return host.ScrollContainer.Child
+end
+
 local function RefreshMapImpl()
     if not db then return end
-    if not (WorldMapFrame and WorldMapFrame.GetCanvas and WorldMapFrame:IsShown()) then return end
+    local host = FindMapHost()
+    if not host then
+        if mapOverlay then HideMapRoute() end
+        return
+    end
+    if not hostHooked[host] and host.HookScript then
+        hostHooked[host] = true
+        host:HookScript("OnShow", function() RefreshMap() end)
+    end
     if not db.worldmap or not frame or not frame:IsShown() or #route == 0
-        or WorldMapFrame:GetMapID() ~= routeMap then
+        or host:GetMapID() ~= routeMap then
         HideMapRoute()
         return
     end
-    local canvas = WorldMapFrame:GetCanvas()
+    local canvas = HostCanvas(host)
     if not mapOverlay then
         mapOverlay = CreateFrame("Frame", nil, canvas)
-        mapOverlay:SetAllPoints(canvas)
-        mapOverlay:SetFrameLevel(canvas:GetFrameLevel() + 100)
     end
+    if mapOverlay:GetParent() ~= canvas then mapOverlay:SetParent(canvas) end
+    mapOverlay:ClearAllPoints()
+    mapOverlay:SetAllPoints(canvas)
+    mapOverlay:SetFrameLevel(canvas:GetFrameLevel() + 100)
+    mapOverlay:Show()
     local W, H = canvas:GetWidth(), canvas:GetHeight()
     local pts = {}
     local px, py = PlayerXY(routeMap)
@@ -343,7 +390,7 @@ local function RefreshMapImpl()
 end
 
 local lastMapErr
-local function RefreshMap()
+RefreshMap = function()
     local ok, err = pcall(RefreshMapImpl)
     lastMapErr = (not ok) and tostring(err) or nil
 end
@@ -731,7 +778,7 @@ SlashCmdList["QUESTROUTE"] = function(msg)
             "map shown/route", tostring(shownMap), tostring(routeMap),
             "canvas", canvas and ("%dx%d"):format(canvas:GetWidth(), canvas:GetHeight()) or "nil",
             "lines", #mapLines, "dots", #mapDots, "hooked", tostring(mapHooked),
-            "worldmap opt", tostring(db.worldmap), "error", tostring(lastMapErr))
+            "worldmap opt", tostring(db.worldmap), "host", tostring(mapHostName), "error", tostring(lastMapErr))
     else
         db.shown = not frame:IsShown()
         frame:SetShown(db.shown)
