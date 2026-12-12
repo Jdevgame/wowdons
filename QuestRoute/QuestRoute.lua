@@ -272,6 +272,7 @@ end
 local mapOverlay
 local mapLines, mapDots = {}, {}
 local RefreshMap
+local mapStage = "not run"
 
 local function HideMapRoute()
     for _, l in ipairs(mapLines) do l:Hide() end
@@ -317,6 +318,7 @@ local function RefreshMapImpl()
     if not db then return end
     local host = FindMapHost()
     if not host then
+        mapStage = "no visible map frame found"
         if mapOverlay then HideMapRoute() end
         return
     end
@@ -326,6 +328,8 @@ local function RefreshMapImpl()
     end
     if not db.worldmap or not frame or not frame:IsShown() or #route == 0
         or host:GetMapID() ~= routeMap then
+        mapStage = ("hidden: worldmap=%s frame=%s route=%d shownMap=%s routeMap=%s"):format(tostring(db.worldmap),
+            tostring(frame and frame:IsShown()), #route, tostring(host:GetMapID()), tostring(routeMap))
         HideMapRoute()
         return
     end
@@ -387,6 +391,7 @@ local function RefreshMapImpl()
         end
     end
     for i = used + 1, #mapDots do mapDots[i].tex:Hide(); mapDots[i].num:Hide() end
+    mapStage = ("drawn: %d points, canvas %dx%d, overlay shown=%s"):format(used, W, H, tostring(mapOverlay:IsShown()))
 end
 
 local lastMapErr
@@ -761,6 +766,7 @@ SlashCmdList["QUESTROUTE"] = function(msg)
     elseif msg == "refresh" then
         wipe(visited); hold = nil; dirty = true
     elseif msg == "debug" then
+        RefreshMap()
         local mapID = CurrentMap()
         local n = 0
         if mapID and C_QuestLog.GetQuestsOnMap then
@@ -779,6 +785,7 @@ SlashCmdList["QUESTROUTE"] = function(msg)
             "canvas", canvas and ("%dx%d"):format(canvas:GetWidth(), canvas:GetHeight()) or "nil",
             "lines", #mapLines, "dots", #mapDots, "hooked", tostring(mapHooked),
             "worldmap opt", tostring(db.worldmap), "host", tostring(mapHostName), "error", tostring(lastMapErr))
+        print(TITLE, "map stage:", mapStage)
     else
         db.shown = not frame:IsShown()
         frame:SetShown(db.shown)
