@@ -482,6 +482,17 @@ local function BuildFrame()
             end
         end)
         r.ignore:Hide()
+        r:EnableMouse(true)
+        r:SetScript("OnEnter", function(self)
+            if not self.link then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            local it = self.item
+            local ok = false
+            if it and it.bag and it.slot then ok = pcall(GameTooltip.SetBagItem, GameTooltip, it.bag, it.slot) end
+            if not ok then GameTooltip:SetHyperlink(self.link) end
+            GameTooltip:Show()
+        end)
+        r:SetScript("OnLeave", function() GameTooltip:Hide() end)
         r:Hide()
         return r
     end
@@ -542,6 +553,7 @@ local function Refresh()
 
     local function Fill(row, tag, tagColor, icon, link, count, value, noPriceText, item)
         row.item = item
+        row.link = link
         row.ignore:SetShown(item ~= nil)
         row.bar:SetColorTexture(tagColor[1], tagColor[2], tagColor[3], 1)
         row.tag:SetText(tag); row.tag:SetTextColor(tagColor[1], tagColor[2], tagColor[3])
