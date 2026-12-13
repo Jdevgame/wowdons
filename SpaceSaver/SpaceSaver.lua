@@ -142,6 +142,10 @@ local function OrphanQuestItem(id, active)
     end
     return true
 end
+-- profession tools and similar: cheap but needed, never suggested
+local KEEP = { [7005] = true, [2901] = true, [5956] = true, [6219] = true, [6256] = true, [5060] = true,
+    [6365] = true, [6366] = true, [6367] = true, [12709] = true, [19022] = true, [19970] = true, [20815] = true,
+    [20824] = true, [6948] = true, [5175] = true, [5176] = true, [5177] = true, [5178] = true }
 local TIER2_CLASSES = { [2] = true, [4] = true, [5] = true, [7] = true, [15] = true, [16] = true }
 
 -- Candidates to get rid of, best first: { bag, slot, link, icon, count, value, tier, reason }
@@ -154,7 +158,7 @@ local function JunkList()
     for bag = 0, (NUM_BAG_SLOTS or 4) do
         for slot = 1, NumSlots(bag) do
             local id, count, link, icon, quality, noValue = ItemAt(bag, slot)
-            if id then
+            if id and not KEEP[id] then
                 local price = select(11, GetItemInfo(link or id)) or 0
                 local value = price * count
                 local entry = { bag = bag, slot = slot, link = link, icon = icon, count = count, value = value, id = id }
@@ -231,7 +235,14 @@ local function LootSuggestion(list)
 end
 
 local function Money(v)
-    return (GetCoinTextureString and GetCoinTextureString(v)) or (v .. "c")
+    v = math.floor(v or 0)
+    local ru = AddonLang.Get() == "ru"
+    local g, sv, c = math.floor(v / 10000), math.floor(v / 100) % 100, v % 100
+    local out = {}
+    if g > 0 then out[#out + 1] = "|cffffd700" .. g .. (ru and "з" or "g") .. "|r" end
+    if sv > 0 or g > 0 and c > 0 then out[#out + 1] = "|cffd0d0d0" .. sv .. (ru and "с" or "s") .. "|r" end
+    if c > 0 or #out == 0 then out[#out + 1] = "|cffe08a4a" .. c .. (ru and "м" or "c") .. "|r" end
+    return table.concat(out, " ")
 end
 
 ---------------------------------------------------------------------
