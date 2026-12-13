@@ -34,6 +34,10 @@ local T = AddonLang.New({ ru = {
     ["Drag an item from your bags onto the square to add it. Or press \"Never offer\" on a suggestion."] = "Перетащите вещь из сумки на квадрат, чтобы добавить. Или нажмите «Не предлагать» в подсказке.",
     ["...and %d more"] = "...и ещё %d",
     ["The list is empty"] = "Список пуст",
+    ["Destroy"] = "Удалить",
+    ["Unneeded quest items (%d)"] = "Ненужные квестовые предметы (%d)",
+    ["showing %d"] = "показано %d",
+    ["QUEST NOT IN YOUR LOG"] = "КВЕСТА НЕТ В ЖУРНАЛЕ",
     ["grey junk"] = "серый хлам",
     ["quest not in your log"] = "квеста нет в журнале",
     ["common item, nothing needs it"] = "обычная вещь, никому не нужна",
@@ -345,7 +349,8 @@ StaticPopupDialogs["SPACESAVER_ABANDON"] = {
 ---------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------
-local frame, dropBtn, rows, header, empty, swapBtn, swapSug, lootRow, bagRow, dropRow
+local frame, dropBtn, rows, header, empty, swapBtn, swapSug, lootRow, bagRow, dropRow, qHeader, qRows
+local MAX_Q = 5
 local ROW_H, MAX_ROWS = 34, 6
 local dirty, flashUntil = true, 0
 local lastErr
@@ -482,6 +487,17 @@ local function BuildFrame()
             end
         end)
         r.ignore:Hide()
+        r.del = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
+        r.del:SetSize(70, 14); r.del:SetPoint("BOTTOMRIGHT", -4, 3)
+        r.del:SetText(T("Destroy"))
+        local dfs = r.del:GetFontString(); if dfs then SetFS(dfs, 9) end
+        r.del:SetScript("OnClick", function()
+            local it = r.item
+            if it then
+                StaticPopup_Show("SPACESAVER_DROP", T("Destroy %s?\n%s"):format(it.link or "?", it.reason or ""), nil, it)
+            end
+        end)
+        r.del:Hide()
         r:EnableMouse(true)
         r:SetScript("OnEnter", function(self)
             if not self.link then return end
@@ -497,6 +513,11 @@ local function BuildFrame()
         return r
     end
     lootRow, bagRow, dropRow = MakeItemRow(), MakeItemRow(), MakeItemRow()
+    qHeader = frame:CreateFontString(nil, "OVERLAY")
+    SetFS(qHeader, 11)
+    qHeader:SetTextColor(1, 0.82, 0)
+    qRows = {}
+    for i = 1, MAX_Q do qRows[i] = MakeItemRow() end
     swapBtn = CreateFrame("Button", "SpaceSaverSwapButton", frame, "UIPanelButtonTemplate")
     swapBtn:SetSize(264, 26)
     swapBtn:SetText(T("Make room: destroy the cheaper item"))
@@ -554,6 +575,7 @@ local function Refresh()
     local function Fill(row, tag, tagColor, icon, link, count, value, noPriceText, item)
         row.item = item
         row.link = link
+        row.del:Hide()
         row.ignore:SetShown(item ~= nil)
         row.bar:SetColorTexture(tagColor[1], tagColor[2], tagColor[3], 1)
         row.tag:SetText(tag); row.tag:SetTextColor(tagColor[1], tagColor[2], tagColor[3])
@@ -599,7 +621,35 @@ local function Refresh()
     dropBtn:ClearAllPoints(); dropBtn:SetPoint("TOPLEFT", 8, cursor)
     local fs = dropBtn:GetFontString()
     if fs then SetFS(fs, 11) end
-    frame:SetHeight(-cursor + 28 + 10)
+    cursor = cursor - 32
+
+    -- quest items whose quest is not in the log
+    local orphans = {}
+    for _, c in ipairs(list) do if c.tier == 1 then orphans[#orphans + 1] = c end end
+    if #orphans > 0 then
+        qHeader:ClearAllPoints(); qHeader:SetPoint("TOPLEFT", 10, cursor - 4)
+        qHeader:SetText(T("Unneeded quest items (%d)"):format(#orphans)); qHeader:Show()
+        cursor = cursor - 22
+    else
+        qHeader:Hide()
+    end
+    for i = 1, MAX_Q do
+        local r, o = qRows[i], orphans[i]
+        if o then
+            Fill(r, T("QUEST NOT IN YOUR LOG"), { 0.9, 0.8, 0.3 }, o.icon, o.link, o.count, 0, " ", o)
+            r.ignore:Hide() -- keep the corner clean; the ignore list is in the settings
+            r.del:Show()
+            r:ClearAllPoints(); r:SetPoint("TOPLEFT", 8, cursor); r:Show()
+            cursor = cursor - 38
+        else
+            r:Hide()
+        end
+    end
+    if #orphans > MAX_Q then
+        -- the rest are reachable after these are destroyed
+        qHeader:SetText(T("Unneeded quest items (%d)"):format(#orphans) .. " - " .. T("showing %d"):format(MAX_Q))
+    end
+    frame:SetHeight(-cursor + 10)
     if lastErr then empty:SetText("|cffff5555" .. lastErr:sub(1, 160) .. "|r"); empty:SetWidth(264); empty:SetWordWrap(true); empty:Show() end
 end
 
