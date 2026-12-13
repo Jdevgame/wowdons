@@ -27,6 +27,13 @@ local T = AddonLang.New({ ru = {
     ["THROW OUT"] = "ВЫКИНУТЬ",
     ["FIRST TO GO"] = "ПЕРВЫЙ НА ВЫБРОС",
     ["needed for a quest"] = "нужен для квеста",
+    ["Never offer"] = "Не предлагать",
+    ["Will never offer: %s"] = "Больше не предлагаю: %s",
+    ["Protect profession tools automatically"] = "Автоматически беречь инструменты профессий",
+    ["Never offer these items:"] = "Эти вещи никогда не предлагать:",
+    ["Drag an item from your bags onto the square to add it. Or press \"Never offer\" on a suggestion."] = "Перетащите вещь из сумки на квадрат, чтобы добавить. Или нажмите «Не предлагать» в подсказке.",
+    ["...and %d more"] = "...и ещё %d",
+    ["The list is empty"] = "Список пуст",
     ["grey junk"] = "серый хлам",
     ["quest not in your log"] = "квеста нет в журнале",
     ["common item, nothing needs it"] = "обычная вещь, никому не нужна",
@@ -51,7 +58,7 @@ local T = AddonLang.New({ ru = {
 } })
 
 local TITLE = "|cff5ec8ffSpaceSaver|r"
-local DEFAULTS = { shown = true, locked = false, quests = true, warn = true, slots = 2, xpPct = 1.0 }
+local DEFAULTS = { shown = true, locked = false, quests = true, warn = true, slots = 2, xpPct = 1.0, autoTools = true }
 local db
 
 local function Ctr() return C_Container end
@@ -146,6 +153,22 @@ end
 local KEEP = { [7005] = true, [2901] = true, [5956] = true, [6219] = true, [6256] = true, [5060] = true,
     [6365] = true, [6366] = true, [6367] = true, [12709] = true, [19022] = true, [19970] = true, [20815] = true,
     [20824] = true, [6948] = true, [5175] = true, [5176] = true, [5177] = true, [5178] = true }
+local TOOL_PATTERNS = { "Fishing Pole", "Runed .* Rod", "Skinning Knife", "Mining Pick", "Blacksmith Hammer",
+    "Arclight Spanner", "Thieves' Tools", "Hearthstone", "Philosopher's Stone", "Gyromatic", "Spanner", "Fishing Lure" }
+local function IsProtected(id)
+    if KEEP[id] or (db.ignore and db.ignore[id]) then return true end
+    if db.autoTools then
+        local name = GetItemInfo(id)
+        if name then
+            for _, pat in ipairs(TOOL_PATTERNS) do
+                if name:find(pat) then return true end
+            end
+        end
+        local class, sub = select(6, InstantInfo(id)), select(7, InstantInfo(id))
+        if class == 2 and sub == 20 then return true end -- fishing poles
+    end
+    return false
+end
 local TIER2_CLASSES = { [2] = true, [4] = true, [5] = true, [7] = true, [15] = true, [16] = true }
 
 -- Candidates to get rid of, best first: { bag, slot, link, icon, count, value, tier, reason }
@@ -158,7 +181,7 @@ local function JunkList()
     for bag = 0, (NUM_BAG_SLOTS or 4) do
         for slot = 1, NumSlots(bag) do
             local id, count, link, icon, quality, noValue = ItemAt(bag, slot)
-            if id and not KEEP[id] then
+            if id and not IsProtected(id) then
                 local price = select(11, GetItemInfo(link or id)) or 0
                 local value = price * count
                 local entry = { bag = bag, slot = slot, link = link, icon = icon, count = count, value = value, id = id }
@@ -443,9 +466,22 @@ local function BuildFrame()
         r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         r.tag = r:CreateFontString(nil, "OVERLAY"); r.tag:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 6, 1)
         r.name = r:CreateFontString(nil, "OVERLAY"); r.name:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 6, -1)
-        r.name:SetWidth(150); r.name:SetJustifyH("LEFT"); r.name:SetWordWrap(false)
-        r.price = r:CreateFontString(nil, "OVERLAY"); r.price:SetPoint("RIGHT", -6, 0); r.price:SetJustifyH("RIGHT")
+        r.name:SetWidth(120); r.name:SetJustifyH("LEFT"); r.name:SetWordWrap(false)
+        r.price = r:CreateFontString(nil, "OVERLAY"); r.price:SetPoint("BOTTOMRIGHT", -6, 4); r.price:SetJustifyH("RIGHT")
         SetFS(r.tag, 9); SetFS(r.name, 12); SetFS(r.price, 11)
+        r.ignore = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
+        r.ignore:SetSize(70, 14); r.ignore:SetPoint("TOPRIGHT", -4, -3)
+        r.ignore:SetText(T("Never offer"))
+        local ifs = r.ignore:GetFontString(); if ifs then SetFS(ifs, 9) end
+        r.ignore:SetScript("OnClick", function()
+            local it = r.item
+            if it and it.id then
+                db.ignore[it.id] = true
+                print(TITLE .. " " .. T("Will never offer: %s"):format(it.link or "?"))
+                dirty = true
+            end
+        end)
+        r.ignore:Hide()
         r:Hide()
         return r
     end
@@ -504,7 +540,9 @@ local function Refresh()
     if not okS then lastErr = tostring(sug); sug = nil end
     swapSug = sug
 
-    local function Fill(row, tag, tagColor, icon, link, count, value, noPriceText)
+    local function Fill(row, tag, tagColor, icon, link, count, value, noPriceText, item)
+        row.item = item
+        row.ignore:SetShown(item ~= nil)
         row.bar:SetColorTexture(tagColor[1], tagColor[2], tagColor[3], 1)
         row.tag:SetText(tag); row.tag:SetTextColor(tagColor[1], tagColor[2], tagColor[3])
         row.icon:SetTexture(icon or 134400)
@@ -523,7 +561,7 @@ local function Refresh()
         Fill(lootRow, T("PICKING UP"), GREEN, sug.loot.icon, sug.loot.link, sug.loot.qty, sug.loot.value, T("needed for a quest"))
         lootRow:ClearAllPoints(); lootRow:SetPoint("TOPLEFT", 8, cursor); cursor = cursor - 38
         local it = sug.item
-        Fill(bagRow, T("THROW OUT"), ORANGE, it.icon, it.link, it.count, it.value)
+        Fill(bagRow, T("THROW OUT"), ORANGE, it.icon, it.link, it.count, it.value, nil, it)
         bagRow:ClearAllPoints(); bagRow:SetPoint("TOPLEFT", 8, cursor); cursor = cursor - 38
         swapBtn:ClearAllPoints(); swapBtn:SetPoint("TOPLEFT", 8, cursor); swapBtn:Show()
         local sfs = swapBtn:GetFontString(); if sfs then SetFS(sfs, 11) end
@@ -535,7 +573,7 @@ local function Refresh()
     local selling = MerchantFrame and MerchantFrame:IsShown()
     if #list > 0 then
         local j = list[1]
-        Fill(dropRow, T("FIRST TO GO") .. " - " .. j.reason, GREY, j.icon, j.link, j.count, j.value)
+        Fill(dropRow, T("FIRST TO GO") .. " - " .. j.reason, GREY, j.icon, j.link, j.count, j.value, nil, j)
         dropRow:ClearAllPoints(); dropRow:SetPoint("TOPLEFT", 8, cursor); cursor = cursor - 38
         dropBtn:SetText(((selling and j.value > 0) and T("Sell junk") or T("Drop junk")) ..
             ((j.count > 1) and (": " .. j.count .. "x") or "") ..
@@ -568,10 +606,37 @@ local function MakeCheck(parent, y, label, key, onChange)
         if onChange then onChange() end
     end)
 end
+local IGN_ROWS = 8
+local ignRows, ignMore
+local function ItemName(id)
+    return (GetItemInfo(id)) or ("item:" .. id)
+end
+local function ItemIcon(id)
+    local ic = select(5, InstantInfo(id))
+    return ic or 134400
+end
+local function RefreshIgnoreList()
+    if not cfg or not ignRows then return end
+    local ids = {}
+    for id in pairs(db.ignore) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for i = 1, IGN_ROWS do
+        local r, id = ignRows[i], ids[i]
+        if id then
+            r.id = id
+            r.icon:SetTexture(ItemIcon(id))
+            r.name:SetText(ItemName(id))
+            r:Show()
+        else
+            r:Hide()
+        end
+    end
+    if #ids > IGN_ROWS then ignMore:SetText(T("...and %d more"):format(#ids - IGN_ROWS)) else ignMore:SetText(#ids == 0 and T("The list is empty") or "") end
+end
 local function ToggleConfig()
-    if cfg then cfg:SetShown(not cfg:IsShown()); return end
+    if cfg then cfg:SetShown(not cfg:IsShown()); if cfg:IsShown() then RefreshIgnoreList() end; return end
     cfg = CreateFrame("Frame", "SpaceSaverConfig", UIParent, "BackdropTemplate")
-    cfg:SetSize(300, 190)
+    cfg:SetSize(320, 450)
     cfg:SetPoint("CENTER")
     cfg:SetFrameStrata("DIALOG")
     cfg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
@@ -589,9 +654,53 @@ local function ToggleConfig()
     MakeCheck(cfg, -40, "Suggest quests to turn in / abandon", "quests", function() dirty = true end)
     MakeCheck(cfg, -68, "Warn when bags are full", "warn")
     MakeCheck(cfg, -96, "Lock position", "locked")
+    MakeCheck(cfg, -124, "Protect profession tools automatically", "autoTools", function() dirty = true end)
+
+    local h = cfg:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    h:SetPoint("TOPLEFT", 16, -160)
+    h:SetText(T("Never offer these items:"))
+
+    local slot = CreateFrame("Button", nil, cfg, "BackdropTemplate")
+    slot:SetSize(36, 36); slot:SetPoint("TOPLEFT", 16, -182)
+    slot:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    slot:SetBackdropColor(0.1, 0.12, 0.18, 1); slot:SetBackdropBorderColor(0.4, 0.5, 0.7, 1)
+    local plus = slot:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge"); plus:SetPoint("CENTER"); plus:SetText("+")
+    local function Receive()
+        local kind, id = GetCursorInfo()
+        if kind == "item" and id then
+            db.ignore[id] = true
+            ClearCursor()
+            RefreshIgnoreList(); dirty = true
+        end
+    end
+    slot:SetScript("OnClick", Receive)
+    slot:SetScript("OnReceiveDrag", Receive)
+    local hint = cfg:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    hint:SetPoint("LEFT", slot, "RIGHT", 8, 0); hint:SetWidth(250); hint:SetJustifyH("LEFT")
+    hint:SetText(T("Drag an item from your bags onto the square to add it. Or press \"Never offer\" on a suggestion."))
+
+    ignRows = {}
+    for i = 1, IGN_ROWS do
+        local r = CreateFrame("Frame", nil, cfg)
+        r:SetSize(288, 26); r:SetPoint("TOPLEFT", 16, -228 - (i - 1) * 28)
+        r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(22, 22); r.icon:SetPoint("LEFT")
+        r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        r.name:SetPoint("LEFT", r.icon, "RIGHT", 6, 0); r.name:SetWidth(210); r.name:SetJustifyH("LEFT"); r.name:SetWordWrap(false)
+        r.rm = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
+        r.rm:SetSize(24, 22); r.rm:SetPoint("RIGHT"); r.rm:SetText("X")
+        r.rm:SetScript("OnClick", function() db.ignore[r.id] = nil; RefreshIgnoreList(); dirty = true end)
+        r:Hide()
+        ignRows[i] = r
+    end
+    ignMore = cfg:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ignMore:SetPoint("TOPLEFT", 16, -228 - IGN_ROWS * 28)
+    ignMore:SetTextColor(0.6, 0.65, 0.7)
+
     local b = CreateFrame("Button", nil, cfg, "UIPanelButtonTemplate")
-    b:SetSize(130, 24); b:SetPoint("BOTTOMLEFT", 14, 14); b:SetText(T("Reset position"))
+    b:SetSize(130, 24); b:SetPoint("BOTTOMLEFT", 16, 14); b:SetText(T("Reset position"))
     b:SetScript("OnClick", function() db.point = nil; PlaceFrame() end)
+    RefreshIgnoreList()
 end
 
 ---------------------------------------------------------------------
@@ -604,6 +713,7 @@ local function Init()
     SpaceSaverDB = SpaceSaverDB or {}
     db = SpaceSaverDB
     for k, v in pairs(DEFAULTS) do if db[k] == nil then db[k] = v end end
+    db.ignore = db.ignore or {}
     BuildFrame()
     if AddonHub then
         AddonHub.Register({
