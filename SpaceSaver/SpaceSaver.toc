@@ -5,7 +5,7 @@
 ## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
 ## IconTexture: Interface\Icons\INV_Misc_Bag_08
 ## OptionalDeps: AddonHub, ItemUseInfo
-## Version: 1.0.0
+## Version: 1.0.1
 ## SavedVariables: SpaceSaverDB
 
 Lang.lua
