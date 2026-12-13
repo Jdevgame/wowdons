@@ -124,7 +124,6 @@ local function UsedByRecipe(id)
     return false
 end
 local function UsedByQuest(id)
-    if IUI_StaticQuests and IUI_StaticQuests[id] then return true end
     local ok, bind = pcall(function() return select(14, GetItemInfo(id)) end)
     if ok and bind == 4 then return true end
     local ok2, class = pcall(ItemClass, id)
@@ -157,6 +156,16 @@ end
 local KEEP = { [7005] = true, [2901] = true, [5956] = true, [6219] = true, [6256] = true, [5060] = true,
     [6365] = true, [6366] = true, [6367] = true, [12709] = true, [19022] = true, [19970] = true, [20815] = true,
     [20824] = true, [6948] = true, [5175] = true, [5176] = true, [5177] = true, [5178] = true }
+-- an ordinary item (potion, leather...) that one of your ACTIVE quests asks for
+local function NeededByActiveQuest(id, active)
+    local q = IUI_StaticQuests and IUI_StaticQuests[id]
+    if not q then return false end
+    for _, entry in ipairs(q) do
+        local name = entry:gsub("%s*%(%d+%)$", "")
+        if active[name] then return true end
+    end
+    return false
+end
 local TOOL_PATTERNS = { "Fishing Pole", "Runed .* Rod", "Skinning Knife", "Mining Pick", "Blacksmith Hammer",
     "Arclight Spanner", "Thieves' Tools", "Hearthstone", "Philosopher's Stone", "Gyromatic", "Spanner", "Fishing Lure" }
 local function IsProtected(id)
@@ -196,6 +205,8 @@ local function JunkList()
                         entry.tier, entry.reason = 1, T("quest not in your log")
                         list[#list + 1] = entry
                     end
+                elseif NeededByActiveQuest(id, active) then
+                    -- an active quest asks for it: not a candidate
                 elseif price > 0 then
                     if quality == 0 and not noValue and not recipe then
                         entry.tier, entry.reason = 0, T("grey junk")
@@ -247,7 +258,7 @@ local function LootSuggestion(list)
             local price, maxStack = select(11, GetItemInfo(link)), select(8, GetItemInfo(link))
             if id and not locked and not FitsInBags(id, qty, maxStack) then
                 local value = (price or 0) * qty
-                if UsedByQuest(id) then value = 1e9 end
+                if UsedByQuest(id) or NeededByActiveQuest(id, ActiveTitles()) then value = 1e9 end
                 if not best or value > best.value then best = { link = link, value = value, qty = qty, icon = licon } end
             end
         end
