@@ -1,0 +1,13 @@
+## Interface: 16001, 120000, 110207
+## Title: XPTracker
+## Notes: Experience tracker: XP per hour, time to the next level, kills and quests left, and where your XP comes from.
+## Author: Jdevgame
+## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
+## IconTexture: Interface\Icons\INV_Misc_Book_09
+## OptionalDeps: AddonHub
+## Version: 1.0.0
+## SavedVariables: XPTrackerDB
+
+Lang.lua
+XPTracker.lua
+VersionCheck.lua
