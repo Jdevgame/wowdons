@@ -51,6 +51,11 @@ local DEFAULTS = { shown = true, locked = false, quests = true, warn = true, slo
 local db
 
 local function Ctr() return C_Container end
+-- GetItemInfo / GetItemInfoInstant moved into C_Item on newer clients
+local function GetItemInfo(...)
+    local f = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+    return f(...)
+end
 -- GetItemInfoInstant lives in C_Item on newer clients
 local function InstantInfo(id)
     local f = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
@@ -436,6 +441,7 @@ end
 local function Refresh()
     if not frame then return end
     dirty = false
+    lastErr = nil
     local free, total = BagCounts()
     header:SetText(T("Bags: %d free of %d"):format(free, total))
     local full = free <= db.slots
@@ -462,7 +468,7 @@ local function Refresh()
         end
     end
     empty:SetShown(shown == 0)
-    empty:SetText(T("Nothing to tidy up"))
+    empty:SetText(lastErr and ("|cffff5555" .. lastErr:sub(1, 120) .. "|r") or T("Nothing to tidy up"))
 
     local y = -24 - math.max(shown, 1) * ROW_H + (shown == 0 and 8 or 0)
     dropBtn:ClearAllPoints()
@@ -502,6 +508,7 @@ local function Refresh()
         swapInfo:Hide(); swapBtn:Hide()
     end
     frame:SetHeight(height)
+    if lastErr then empty:SetText("|cffff5555" .. lastErr:sub(1, 160) .. "|r"); empty:SetWidth(264); empty:SetWordWrap(true); empty:Show() end
 end
 
 ---------------------------------------------------------------------
