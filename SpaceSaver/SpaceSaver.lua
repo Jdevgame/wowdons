@@ -18,6 +18,11 @@ local T = AddonLang.New({ ru = {
     ["No junk to drop"] = "Хлама нет",
     ["Nothing to drop"] = "Выбросить нечего",
     ["What to get rid of (the first one goes first):"] = "Что выбросить (первый уйдёт первым):",
+    ["used in a recipe, but cheap"] = "нужно для рецепта, но дёшево",
+    ["cheap item"] = "дешёвая вещь",
+    ["Make room: destroy the cheaper item"] = "Освободить место: уничтожить более дешёвое",
+    ["to pick up %s"] = "чтобы забрать %s",
+    ["Loot %s is worth more than %s in your bags"] = "Добыча %s дороже, чем %s в сумках",
     ["grey junk"] = "серый хлам",
     ["quest not in your log"] = "квеста нет в журнале",
     ["common item, nothing needs it"] = "обычная вещь, никому не нужна",
@@ -133,25 +138,27 @@ local function JunkList()
     for bag = 0, (NUM_BAG_SLOTS or 4) do
         for slot = 1, NumSlots(bag) do
             local id, count, link, icon, quality, noValue = ItemAt(bag, slot)
-            if id and not UsedByRecipe(id) then
+            if id then
                 local price = select(11, GetItemInfo(link or id)) or 0
                 local value = price * count
-                local entry = { bag = bag, slot = slot, link = link, icon = icon, count = count, value = value }
+                local entry = { bag = bag, slot = slot, link = link, icon = icon, count = count, value = value, id = id }
                 local isQuest = UsedByQuest(id)
-                if quality == 0 and not noValue and price > 0 and not isQuest then
-                    entry.tier, entry.reason = 0, T("grey junk")
-                    list[#list + 1] = entry
-                elseif isQuest then
+                local recipe = UsedByRecipe(id)
+                if isQuest then
                     if OrphanQuestItem(id, active) then
                         entry.tier, entry.reason = 1, T("quest not in your log")
                         list[#list + 1] = entry
                     end
-                elseif quality == 1 and price > 0 then
-                    local _, _, _, _, _, class = GetItemInfoInstant(id)
-                    if TIER2_CLASSES[class] then
+                elseif price > 0 then
+                    if quality == 0 and not noValue and not recipe then
+                        entry.tier, entry.reason = 0, T("grey junk")
+                    elseif quality == 1 and not recipe and TIER2_CLASSES[select(6, GetItemInfoInstant(id)) or -1] then
                         entry.tier, entry.reason = 2, T("common item, nothing needs it")
-                        list[#list + 1] = entry
+                    elseif quality and quality <= 2 then
+                        entry.tier = 3
+                        entry.reason = recipe and T("used in a recipe, but cheap") or T("cheap item")
                     end
+                    if entry.tier then list[#list + 1] = entry end
                 end
             end
         end
@@ -163,6 +170,48 @@ local function JunkList()
         return a.slot > b.slot
     end)
     return list
+end
+
+local function FitsInBags(id, qty, maxStack)
+    if (maxStack or 1) <= 1 then return false end
+    for bag = 0, (NUM_BAG_SLOTS or 4) do
+        if IsGeneral(bag) then
+            for slot = 1, NumSlots(bag) do
+                local iid, count = ItemAt(bag, slot)
+                if iid == id and (count + qty) <= maxStack then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- When the loot window is open, the bags are full and something in the bags is worth less than
+-- the best loot item: returns { loot = {link, value}, item = candidate }
+local function LootSuggestion(list)
+    if not (LootFrame and LootFrame:IsShown() and GetNumLootItems and GetLootSlotInfo) then return nil end
+    if BagCounts() > 0 then return nil end
+    local best
+    for i = 1, (GetNumLootItems() or 0) do
+        local link = GetLootSlotLink and GetLootSlotLink(i)
+        if link then
+            local _, _, qty, _, _, locked = GetLootSlotInfo(i)
+            qty = qty or 1
+            local id = tonumber(link:match("item:(%d+)"))
+            local price, maxStack = select(11, GetItemInfo(link)), select(8, GetItemInfo(link))
+            if id and not locked and not FitsInBags(id, qty, maxStack) then
+                local value = (price or 0) * qty
+                if UsedByQuest(id) then value = 1e9 end
+                if not best or value > best.value then best = { link = link, value = value, qty = qty } end
+            end
+        end
+    end
+    if not best then return nil end
+    local cheapest
+    for _, c in ipairs(list) do
+        if not cheapest or c.value < cheapest.value then cheapest = c end
+    end
+    if cheapest and cheapest.value < best.value then return { loot = best, item = cheapest } end
+    return nil
 end
 
 local function Money(v)
@@ -246,7 +295,7 @@ StaticPopupDialogs["SPACESAVER_ABANDON"] = {
 ---------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------
-local frame, dropBtn, rows, header, empty
+local frame, dropBtn, rows, header, empty, swapInfo, swapBtn, swapSug
 local ROW_H, MAX_ROWS = 34, 6
 local dirty, flashUntil = true, 0
 local lastErr
@@ -358,6 +407,21 @@ local function BuildFrame()
         end
     end)
 
+    swapInfo = frame:CreateFontString(nil, "OVERLAY")
+    swapInfo:SetWidth(264); swapInfo:SetJustifyH("LEFT"); swapInfo:SetJustifyV("TOP")
+    swapInfo:SetTextColor(1, 0.85, 0.4)
+    SetFS(swapInfo, 11)
+    swapInfo:Hide()
+    swapBtn = CreateFrame("Button", "SpaceSaverSwapButton", frame, "UIPanelButtonTemplate")
+    swapBtn:SetSize(264, 26)
+    swapBtn:SetText(T("Make room: destroy the cheaper item"))
+    swapBtn:SetScript("OnClick", function()
+        local sg = swapSug
+        if not sg then return end
+        StaticPopup_Show("SPACESAVER_DROP", T("Destroy %s?\n%s"):format(sg.item.link or "?", T("to pick up %s"):format(sg.loot.link)), nil, sg.item)
+    end)
+    swapBtn:Hide()
+
     PlaceFrame()
     frame:SetShown(db.shown)
 end
@@ -412,7 +476,25 @@ local function Refresh()
     end
     local fs = dropBtn:GetFontString()
     if fs then SetFS(fs, 11) end
-    frame:SetHeight(-y + 28 + 14)
+    local height = -y + 28 + 14
+    local okS, sug = pcall(LootSuggestion, list)
+    if not okS then lastErr = tostring(sug); sug = nil end
+    swapSug = sug
+    if sug then
+        local it = sug.item
+        swapInfo:ClearAllPoints(); swapInfo:SetPoint("TOPLEFT", 8, y - 4 - 28 - 6)
+        swapInfo:SetText(T("Loot %s is worth more than %s in your bags"):format(
+            sug.loot.link .. (sug.loot.value < 1e9 and (" (" .. Money(sug.loot.value) .. ")") or ""),
+            (it.link or "?") .. " (" .. (it.value > 0 and Money(it.value) or T("no price")) .. ")"))
+        swapInfo:SetHeight(30); swapInfo:Show()
+        swapBtn:ClearAllPoints(); swapBtn:SetPoint("TOPLEFT", 8, y - 4 - 28 - 6 - 34)
+        swapBtn:Show()
+        local sfs = swapBtn:GetFontString(); if sfs then SetFS(sfs, 11) end
+        height = height + 6 + 34 + 26
+    else
+        swapInfo:Hide(); swapBtn:Hide()
+    end
+    frame:SetHeight(height)
 end
 
 ---------------------------------------------------------------------
@@ -501,7 +583,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
     end
 end)
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "QUEST_LOG_UPDATE", "PLAYER_XP_UPDATE",
-    "PLAYER_LEVEL_UP", "MERCHANT_SHOW", "MERCHANT_CLOSED", "UI_ERROR_MESSAGE", "GET_ITEM_INFO_RECEIVED" }) do
+    "PLAYER_LEVEL_UP", "MERCHANT_SHOW", "LOOT_OPENED", "LOOT_CLOSED", "LOOT_SLOT_CLEARED", "MERCHANT_CLOSED", "UI_ERROR_MESSAGE", "GET_ITEM_INFO_RECEIVED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 
