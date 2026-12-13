@@ -23,6 +23,10 @@ local T = AddonLang.New({ ru = {
     ["Make room: destroy the cheaper item"] = "Освободить место: уничтожить более дешёвое",
     ["to pick up %s"] = "чтобы забрать %s",
     ["Loot %s is worth more than %s in your bags"] = "Добыча %s дороже, чем %s в сумках",
+    ["PICKING UP"] = "ПОДБИРАЕМ",
+    ["THROW OUT"] = "ВЫКИНУТЬ",
+    ["FIRST TO GO"] = "ПЕРВЫЙ НА ВЫБРОС",
+    ["needed for a quest"] = "нужен для квеста",
     ["grey junk"] = "серый хлам",
     ["quest not in your log"] = "квеста нет в журнале",
     ["common item, nothing needs it"] = "обычная вещь, никому не нужна",
@@ -206,14 +210,14 @@ local function LootSuggestion(list)
     for i = 1, (GetNumLootItems() or 0) do
         local link = GetLootSlotLink and GetLootSlotLink(i)
         if link then
-            local _, _, qty, _, _, locked = GetLootSlotInfo(i)
+            local licon, _, qty, _, _, locked = GetLootSlotInfo(i)
             qty = qty or 1
             local id = tonumber(link:match("item:(%d+)"))
             local price, maxStack = select(11, GetItemInfo(link)), select(8, GetItemInfo(link))
             if id and not locked and not FitsInBags(id, qty, maxStack) then
                 local value = (price or 0) * qty
                 if UsedByQuest(id) then value = 1e9 end
-                if not best or value > best.value then best = { link = link, value = value, qty = qty } end
+                if not best or value > best.value then best = { link = link, value = value, qty = qty, icon = licon } end
             end
         end
     end
@@ -307,7 +311,7 @@ StaticPopupDialogs["SPACESAVER_ABANDON"] = {
 ---------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------
-local frame, dropBtn, rows, header, empty, swapInfo, swapBtn, swapSug
+local frame, dropBtn, rows, header, empty, swapBtn, swapSug, lootRow, bagRow, dropRow
 local ROW_H, MAX_ROWS = 34, 6
 local dirty, flashUntil = true, 0
 local lastErr
@@ -419,11 +423,22 @@ local function BuildFrame()
         end
     end)
 
-    swapInfo = frame:CreateFontString(nil, "OVERLAY")
-    swapInfo:SetWidth(264); swapInfo:SetJustifyH("LEFT"); swapInfo:SetJustifyV("TOP")
-    swapInfo:SetTextColor(1, 0.85, 0.4)
-    SetFS(swapInfo, 11)
-    swapInfo:Hide()
+    local function MakeItemRow()
+        local r = CreateFrame("Frame", nil, frame)
+        r:SetSize(264, 36)
+        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetColorTexture(1, 1, 1, 0.07)
+        r.bar = r:CreateTexture(nil, "BORDER"); r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT"); r.bar:SetWidth(3)
+        r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(28, 28); r.icon:SetPoint("LEFT", 8, 0)
+        r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        r.tag = r:CreateFontString(nil, "OVERLAY"); r.tag:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 6, 1)
+        r.name = r:CreateFontString(nil, "OVERLAY"); r.name:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 6, -1)
+        r.name:SetWidth(150); r.name:SetJustifyH("LEFT"); r.name:SetWordWrap(false)
+        r.price = r:CreateFontString(nil, "OVERLAY"); r.price:SetPoint("RIGHT", -6, 0); r.price:SetJustifyH("RIGHT")
+        SetFS(r.tag, 9); SetFS(r.name, 12); SetFS(r.price, 11)
+        r:Hide()
+        return r
+    end
+    lootRow, bagRow, dropRow = MakeItemRow(), MakeItemRow(), MakeItemRow()
     swapBtn = CreateFrame("Button", "SpaceSaverSwapButton", frame, "UIPanelButtonTemplate")
     swapBtn:SetSize(264, 26)
     swapBtn:SetText(T("Make room: destroy the cheaper item"))
@@ -471,43 +486,57 @@ local function Refresh()
     empty:SetText(lastErr and ("|cffff5555" .. lastErr:sub(1, 120) .. "|r") or T("Nothing to tidy up"))
 
     local y = -24 - math.max(shown, 1) * ROW_H + (shown == 0 and 8 or 0)
-    dropBtn:ClearAllPoints()
-    dropBtn:SetPoint("TOPLEFT", 8, y - 4)
-    frame:SetHeight(-y + 28 + 14)
 
     local okJ, list = pcall(JunkList)
     if not okJ then lastErr = tostring(list); list = {} end
-    local selling = MerchantFrame and MerchantFrame:IsShown()
-    local label = (selling and list[1] and list[1].value > 0) and T("Sell junk") or T("Drop junk")
-    if #list > 0 then
-        local j = list[1]
-        dropBtn:SetText(label .. ": " .. ((j.count > 1) and (j.count .. "x ") or "") .. (GetItemInfo(j.link) or "?"))
-        dropBtn:Enable()
-    else
-        dropBtn:SetText(T("Nothing to drop"))
-        dropBtn:Disable()
-    end
-    local fs = dropBtn:GetFontString()
-    if fs then SetFS(fs, 11) end
-    local height = -y + 28 + 14
     local okS, sug = pcall(LootSuggestion, list)
     if not okS then lastErr = tostring(sug); sug = nil end
     swapSug = sug
-    if sug then
-        local it = sug.item
-        swapInfo:ClearAllPoints(); swapInfo:SetPoint("TOPLEFT", 8, y - 4 - 28 - 6)
-        swapInfo:SetText(T("Loot %s is worth more than %s in your bags"):format(
-            sug.loot.link .. (sug.loot.value < 1e9 and (" (" .. Money(sug.loot.value) .. ")") or ""),
-            (it.link or "?") .. " (" .. (it.value > 0 and Money(it.value) or T("no price")) .. ")"))
-        swapInfo:SetHeight(30); swapInfo:Show()
-        swapBtn:ClearAllPoints(); swapBtn:SetPoint("TOPLEFT", 8, y - 4 - 28 - 6 - 34)
-        swapBtn:Show()
-        local sfs = swapBtn:GetFontString(); if sfs then SetFS(sfs, 11) end
-        height = height + 6 + 34 + 26
-    else
-        swapInfo:Hide(); swapBtn:Hide()
+
+    local function Fill(row, tag, tagColor, icon, link, count, value, noPriceText)
+        row.bar:SetColorTexture(tagColor[1], tagColor[2], tagColor[3], 1)
+        row.tag:SetText(tag); row.tag:SetTextColor(tagColor[1], tagColor[2], tagColor[3])
+        row.icon:SetTexture(icon or 134400)
+        row.name:SetText(((count and count > 1) and (count .. "x ") or "") .. (link or "?"))
+        if value and value > 0 and value < 1e9 then
+            row.price:SetText(Money(value)); row.price:SetTextColor(1, 1, 1)
+        else
+            row.price:SetText(noPriceText or T("no price")); row.price:SetTextColor(0.6, 0.65, 0.7)
+        end
+        row:Show()
     end
-    frame:SetHeight(height)
+    local GREEN, ORANGE, GREY = { 0.4, 1, 0.5 }, { 1, 0.65, 0.25 }, { 0.7, 0.75, 0.8 }
+
+    local cursor = y - 4
+    if sug then
+        Fill(lootRow, T("PICKING UP"), GREEN, sug.loot.icon, sug.loot.link, sug.loot.qty, sug.loot.value, T("needed for a quest"))
+        lootRow:ClearAllPoints(); lootRow:SetPoint("TOPLEFT", 8, cursor); cursor = cursor - 38
+        local it = sug.item
+        Fill(bagRow, T("THROW OUT"), ORANGE, it.icon, it.link, it.count, it.value)
+        bagRow:ClearAllPoints(); bagRow:SetPoint("TOPLEFT", 8, cursor); cursor = cursor - 38
+        swapBtn:ClearAllPoints(); swapBtn:SetPoint("TOPLEFT", 8, cursor); swapBtn:Show()
+        local sfs = swapBtn:GetFontString(); if sfs then SetFS(sfs, 11) end
+        cursor = cursor - 32
+    else
+        lootRow:Hide(); bagRow:Hide(); swapBtn:Hide()
+    end
+
+    local selling = MerchantFrame and MerchantFrame:IsShown()
+    if #list > 0 then
+        local j = list[1]
+        Fill(dropRow, T("FIRST TO GO") .. " - " .. j.reason, GREY, j.icon, j.link, j.count, j.value)
+        dropRow:ClearAllPoints(); dropRow:SetPoint("TOPLEFT", 8, cursor); cursor = cursor - 38
+        dropBtn:SetText((selling and j.value > 0) and T("Sell junk") or T("Drop junk"))
+        dropBtn:Enable()
+    else
+        dropRow:Hide()
+        dropBtn:SetText(T("Nothing to drop"))
+        dropBtn:Disable()
+    end
+    dropBtn:ClearAllPoints(); dropBtn:SetPoint("TOPLEFT", 8, cursor)
+    local fs = dropBtn:GetFontString()
+    if fs then SetFS(fs, 11) end
+    frame:SetHeight(-cursor + 28 + 10)
     if lastErr then empty:SetText("|cffff5555" .. lastErr:sub(1, 160) .. "|r"); empty:SetWidth(264); empty:SetWordWrap(true); empty:Show() end
 end
 
