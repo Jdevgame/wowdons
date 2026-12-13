@@ -1,0 +1,13 @@
+## Interface: 16001, 120000, 110207
+## Title: SpaceSaver
+## Notes: Bag space helper: advises which quests to turn in or abandon, and drops the cheapest junk with one click when your bags are full.
+## Author: Jdevgame
+## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
+## IconTexture: Interface\Icons\INV_Misc_Bag_08
+## OptionalDeps: AddonHub, ItemUseInfo
+## Version: 1.0.0
+## SavedVariables: SpaceSaverDB
+
+Lang.lua
+SpaceSaver.lua
+VersionCheck.lua

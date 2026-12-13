@@ -1,0 +1,450 @@
+-- SpaceSaver: helps keep your bags and quest log tidy.
+--  * advises quests that are finished (hand them in to free the quest items)
+--  * advises abandoning unfinished quests whose reward XP is tiny for your level
+--  * a button that destroys / sells the cheapest vendor junk when the bags are full
+local ADDON = ...
+local T = AddonLang.New({ ru = {
+    ["SpaceSaver"] = "SpaceSaver",
+    ["Bags: %d free of %d"] = "Сумки: свободно %d из %d",
+    ["Nothing to tidy up"] = "Убирать нечего",
+    ["Turn in: %s"] = "Сдать: %s",
+    ["Abandon: %s"] = "Бросить: %s",
+    ["%d quest item(s) in bags"] = "предметов для квеста в сумках: %d",
+    ["reward %d XP = %.1f%% of a level"] = "награда %d опыта = %.1f%% уровня",
+    ["grey quest, reward is tiny"] = "серый квест, награда мизерная",
+    ["Abandon this quest?\n%s"] = "Бросить этот квест?\n%s",
+    ["Drop junk"] = "Выбросить хлам",
+    ["Sell junk"] = "Продать хлам",
+    ["No junk to drop"] = "Хлама нет",
+    ["Cheapest junk (the first one goes first):"] = "Самый дешёвый хлам (первый уйдёт первым):",
+    ["Never touches items used in recipes or quests."] = "Не трогает предметы для рецептов и квестов.",
+    ["Dropped: %s"] = "Выброшено: %s",
+    ["Sold: %s"] = "Продано: %s",
+    ["Your bags are full!"] = "Сумки полны!",
+    ["Drag to move"] = "Перетащите, чтобы двигать",
+    ["SpaceSaver settings"] = "Настройки SpaceSaver",
+    ["Suggest quests to turn in / abandon"] = "Советовать сдать/бросить квесты",
+    ["Lock position"] = "Закрепить окно",
+    ["Warn when bags are full"] = "Предупреждать о полных сумках",
+    ["Reset position"] = "Сбросить позицию",
+    ["loaded. /ss toggles the window, /ss config opens settings."] = "загружен. /ss — показать/скрыть окно, /ss config — настройки.",
+    ["Free-slot threshold is now %d"] = "Порог свободных слотов: %d",
+    ["Abandon threshold is now %.1f%% of a level"] = "Порог для отказа от квеста: %.1f%% уровня",
+    ["/ss slots N - highlight the button when N or fewer slots are free; /ss xp P - abandon advice below P% of a level"] =
+        "/ss slots N — подсвечивать кнопку при N и меньше свободных слотах; /ss xp P — советовать бросить квест, если награда меньше P%% уровня",
+} })
+
+local TITLE = "|cff5ec8ffSpaceSaver|r"
+local DEFAULTS = { shown = true, locked = false, quests = true, warn = true, slots = 2, xpPct = 1.0 }
+local db
+
+local function Ctr() return C_Container end
+local function NumSlots(bag) return (Ctr() and Ctr().GetContainerNumSlots or GetContainerNumSlots)(bag) or 0 end
+local function NumFree(bag)
+    local f = Ctr() and Ctr().GetContainerNumFreeSlots or GetContainerNumFreeSlots
+    return (f(bag)) or 0
+end
+local function ItemAt(bag, slot)
+    if Ctr() and Ctr().GetContainerItemInfo then
+        local i = Ctr().GetContainerItemInfo(bag, slot)
+        if not i then return nil end
+        return i.itemID, i.stackCount or 1, i.hyperlink, i.iconFileID, i.quality, i.hasNoValue
+    end
+    local icon, count, _, quality, _, _, link, _, noValue, id = GetContainerItemInfo(bag, slot)
+    if not link then return nil end
+    return id, count or 1, link, icon, quality, noValue
+end
+local function Pickup(bag, slot) (Ctr() and Ctr().PickupContainerItem or PickupContainerItem)(bag, slot) end
+local function UseItem(bag, slot) (Ctr() and Ctr().UseContainerItem or UseContainerItem)(bag, slot) end
+
+local function BagCounts()
+    local free, total = 0, 0
+    for bag = 0, (NUM_BAG_SLOTS or 4) do
+        total = total + NumSlots(bag)
+        free = free + NumFree(bag)
+    end
+    return free, total
+end
+
+---------------------------------------------------------------------
+-- Junk detection: grey items with a vendor price that no recipe / quest needs
+---------------------------------------------------------------------
+local function UsedByRecipe(id)
+    if IUI_StaticRecipes and IUI_StaticRecipes[id] then return true end
+    local l = IUI_DB and IUI_DB.recipes and IUI_DB.recipes[id]
+    if l and next(l) then return true end
+    return false
+end
+local function UsedByQuest(id)
+    if IUI_StaticQuests and IUI_StaticQuests[id] then return true end
+    local ok, bind = pcall(function() return select(14, GetItemInfo(id)) end)
+    if ok and bind == 4 then return true end
+    local ok2, _, _, _, _, _, class = pcall(function() return GetItemInfoInstant(id) end)
+    if ok2 and class == 12 then return true end
+    return false
+end
+
+-- sorted list of candidates { bag, slot, link, icon, count, value }, cheapest first
+local function JunkList()
+    local list = {}
+    for bag = 0, (NUM_BAG_SLOTS or 4) do
+        for slot = 1, NumSlots(bag) do
+            local id, count, link, icon, quality, noValue = ItemAt(bag, slot)
+            if id and quality == 0 and not noValue and not UsedByRecipe(id) and not UsedByQuest(id) then
+                local price = select(11, GetItemInfo(link or id)) or 0
+                if price > 0 then
+                    list[#list + 1] = { bag = bag, slot = slot, link = link, icon = icon, count = count, value = price * count }
+                end
+            end
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.value ~= b.value then return a.value < b.value end
+        if a.bag ~= b.bag then return a.bag > b.bag end
+        return a.slot > b.slot
+    end)
+    return list
+end
+
+local function Money(v)
+    return (GetCoinTextureString and GetCoinTextureString(v)) or (v .. "c")
+end
+
+---------------------------------------------------------------------
+-- Quest advice
+---------------------------------------------------------------------
+local function QuestItemCount(questID)
+    local n = 0
+    local ok, objs = pcall(C_QuestLog.GetQuestObjectives, questID)
+    if ok and objs then
+        for _, o in ipairs(objs) do
+            if o.type == "item" then n = n + (o.numFulfilled or 0) end
+        end
+    end
+    return n
+end
+local function RewardXP(questID)
+    local f = (C_QuestLog and C_QuestLog.GetQuestLogRewardXP) or GetQuestLogRewardXP
+    if not f then return nil end
+    local ok, v = pcall(f, questID)
+    if ok and type(v) == "number" then return v end
+    return nil
+end
+local function Maxed()
+    local maxLvl = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60
+    return UnitLevel("player") >= maxLvl
+end
+
+local function QuestAdvice()
+    local out = {}
+    if not (db.quests and C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then return out end
+    local maxed = Maxed()
+    local xpMax = UnitXPMax("player") or 0
+    local plvl = UnitLevel("player")
+    for i = 1, (C_QuestLog.GetNumQuestLogEntries() or 0) do
+        local info = C_QuestLog.GetInfo(i)
+        if info and not info.isHeader and info.questID and info.title then
+            local items = QuestItemCount(info.questID)
+            local done = C_QuestLog.IsComplete and C_QuestLog.IsComplete(info.questID)
+            if done then
+                if items > 0 then
+                    out[#out + 1] = { kind = "turnin", id = info.questID, title = info.title, note = T("%d quest item(s) in bags"):format(items), prio = 1 }
+                end
+            elseif items > 0 and not maxed and xpMax > 0 then
+                local xp = RewardXP(info.questID)
+                if xp then
+                    local pct = xp / xpMax * 100
+                    if pct < db.xpPct then
+                        out[#out + 1] = { kind = "abandon", id = info.questID, title = info.title,
+                            note = T("reward %d XP = %.1f%% of a level"):format(xp, pct), prio = 2 }
+                    end
+                elseif info.level and info.level > 0 and info.level <= plvl - 9 then
+                    out[#out + 1] = { kind = "abandon", id = info.questID, title = info.title, note = T("grey quest, reward is tiny"), prio = 2 }
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b) if a.prio ~= b.prio then return a.prio < b.prio end return a.title < b.title end)
+    return out
+end
+
+local function DoAbandon(questID)
+    if C_QuestLog.SetSelectedQuest then C_QuestLog.SetSelectedQuest(questID) end
+    if C_QuestLog.SetAbandonQuest then C_QuestLog.SetAbandonQuest() end
+    if C_QuestLog.AbandonQuest then C_QuestLog.AbandonQuest() end
+end
+
+StaticPopupDialogs["SPACESAVER_ABANDON"] = {
+    text = "%s",
+    button1 = YES, button2 = NO,
+    timeout = 0, whileDead = true, hideOnEscape = true,
+    OnAccept = function(_, data) if data then DoAbandon(data) end end,
+}
+
+---------------------------------------------------------------------
+-- UI
+---------------------------------------------------------------------
+local frame, dropBtn, rows, header, empty
+local ROW_H, MAX_ROWS = 34, 6
+local dirty, flashUntil = true, 0
+
+local function FontPath()
+    if AddonLang.Get() == "ru" then return "Fonts\\ARIALN.TTF" end
+    return nil
+end
+local function SetFS(fs, size)
+    local p = FontPath() or select(1, GameFontNormal:GetFont())
+    fs:SetFont(p, size, "")
+end
+
+local function PlaceFrame()
+    frame:ClearAllPoints()
+    local p = db.point
+    if p then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else frame:SetPoint("RIGHT", UIParent, "RIGHT", -40, 0) end
+end
+
+local function BuildFrame()
+    frame = CreateFrame("Frame", "SpaceSaverFrame", UIParent, "BackdropTemplate")
+    frame:SetSize(280, 90)
+    frame:SetFrameStrata("MEDIUM")
+    frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    frame:SetBackdropColor(0.05, 0.06, 0.09, 0.85)
+    frame:SetBackdropBorderColor(0.2, 0.25, 0.35, 1)
+    frame:SetMovable(true); frame:SetClampedToScreen(true); frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local p, _, rp, x, y = self:GetPoint()
+        db.point = { p, rp, x, y }
+    end)
+
+    header = frame:CreateFontString(nil, "OVERLAY")
+    header:SetPoint("TOPLEFT", 8, -7)
+    SetFS(header, 12)
+
+    empty = frame:CreateFontString(nil, "OVERLAY")
+    empty:SetPoint("TOPLEFT", 8, -28)
+    empty:SetTextColor(0.6, 0.65, 0.7)
+    SetFS(empty, 11)
+
+    rows = {}
+    for i = 1, MAX_ROWS do
+        local r = CreateFrame("Frame", nil, frame)
+        r:SetSize(264, ROW_H)
+        r:SetPoint("TOPLEFT", 8, -24 - (i - 1) * ROW_H)
+        r.title = r:CreateFontString(nil, "OVERLAY"); r.title:SetPoint("TOPLEFT", 0, 0); r.title:SetWidth(232); r.title:SetJustifyH("LEFT"); r.title:SetWordWrap(false)
+        r.note = r:CreateFontString(nil, "OVERLAY"); r.note:SetPoint("TOPLEFT", 0, -14); r.note:SetWidth(232); r.note:SetJustifyH("LEFT"); r.note:SetWordWrap(false)
+        r.note:SetTextColor(0.6, 0.65, 0.7)
+        SetFS(r.title, 12); SetFS(r.note, 10)
+        r.btn = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
+        r.btn:SetSize(24, 22); r.btn:SetPoint("TOPRIGHT", 0, -2); r.btn:SetText("X")
+        r.btn:SetScript("OnClick", function()
+            local a = r.advice
+            if a and a.kind == "abandon" then
+                StaticPopup_Show("SPACESAVER_ABANDON", T("Abandon this quest?\n%s"):format(a.title), nil, a.id)
+            end
+        end)
+        r:Hide()
+        rows[i] = r
+    end
+
+    dropBtn = CreateFrame("Button", "SpaceSaverDropButton", frame, "UIPanelButtonTemplate")
+    dropBtn:SetSize(264, 28)
+    dropBtn:SetNormalFontObject(GameFontNormal)
+    dropBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine(T("Cheapest junk (the first one goes first):"), 1, 0.82, 0)
+        local list = JunkList()
+        if #list == 0 then GameTooltip:AddLine(T("No junk to drop"), 0.7, 0.7, 0.7) end
+        for i = 1, math.min(#list, 6) do
+            local j = list[i]
+            GameTooltip:AddLine(((j.count > 1) and (j.count .. "x ") or "") .. (j.link or "?") .. "  " .. Money(j.value), 1, 1, 1)
+        end
+        GameTooltip:AddLine(T("Never touches items used in recipes or quests."), 0.5, 0.8, 0.5, true)
+        GameTooltip:Show()
+    end)
+    dropBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    dropBtn:SetScript("OnClick", function()
+        local list = JunkList()
+        local j = list[1]
+        if not j then dirty = true; return end
+        if CursorHasItem and CursorHasItem() then ClearCursor() end
+        if MerchantFrame and MerchantFrame:IsShown() then
+            UseItem(j.bag, j.slot)
+            print(TITLE .. " " .. T("Sold: %s"):format((j.link or "?") .. " " .. Money(j.value)))
+        else
+            Pickup(j.bag, j.slot)
+            if CursorHasItem and CursorHasItem() then
+                DeleteCursorItem()
+                print(TITLE .. " " .. T("Dropped: %s"):format((j.link or "?") .. " " .. Money(j.value)))
+            end
+        end
+        dirty = true
+    end)
+
+    PlaceFrame()
+    frame:SetShown(db.shown)
+end
+
+local function Refresh()
+    if not frame then return end
+    dirty = false
+    local free, total = BagCounts()
+    header:SetText(T("Bags: %d free of %d"):format(free, total))
+    local full = free <= db.slots
+    if free == 0 then header:SetTextColor(1, 0.3, 0.3) elseif full then header:SetTextColor(1, 0.8, 0.2) else header:SetTextColor(0.5, 0.9, 0.5) end
+
+    local advice = QuestAdvice()
+    local shown = math.min(#advice, MAX_ROWS)
+    for i = 1, MAX_ROWS do
+        local r, a = rows[i], advice[i]
+        if i <= shown then
+            r.advice = a
+            if a.kind == "turnin" then
+                r.title:SetText("|cff66ff66" .. T("Turn in: %s"):format(a.title) .. "|r")
+                r.btn:Hide()
+            else
+                r.title:SetText("|cffffa040" .. T("Abandon: %s"):format(a.title) .. "|r")
+                r.btn:Show()
+            end
+            r.note:SetText(a.note)
+            r:Show()
+        else
+            r:Hide()
+        end
+    end
+    empty:SetShown(shown == 0)
+    empty:SetText(T("Nothing to tidy up"))
+
+    local y = -24 - math.max(shown, 1) * ROW_H + (shown == 0 and 8 or 0)
+    dropBtn:ClearAllPoints()
+    dropBtn:SetPoint("TOPLEFT", 8, y - 4)
+
+    local list = JunkList()
+    local selling = MerchantFrame and MerchantFrame:IsShown()
+    local label = selling and T("Sell junk") or T("Drop junk")
+    if #list > 0 then
+        local j = list[1]
+        dropBtn:SetText(label .. ": " .. ((j.count > 1) and (j.count .. "x ") or "") .. (GetItemInfo(j.link) or "?"))
+        dropBtn:Enable()
+    else
+        dropBtn:SetText(T("No junk to drop"))
+        dropBtn:Disable()
+    end
+    local fs = dropBtn:GetFontString()
+    if fs then SetFS(fs, 11) end
+    frame:SetHeight(-y + 28 + 14)
+end
+
+---------------------------------------------------------------------
+-- Settings
+---------------------------------------------------------------------
+local cfg
+local function MakeCheck(parent, y, label, key, onChange)
+    local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    cb:SetPoint("TOPLEFT", 14, y)
+    cb.text = cb.text or cb.Text
+    if cb.text then cb.text:SetText(T(label)) end
+    cb:SetChecked(db[key] and true or false)
+    cb:SetScript("OnClick", function(self)
+        db[key] = self:GetChecked() and true or false
+        if onChange then onChange() end
+    end)
+end
+local function ToggleConfig()
+    if cfg then cfg:SetShown(not cfg:IsShown()); return end
+    cfg = CreateFrame("Frame", "SpaceSaverConfig", UIParent, "BackdropTemplate")
+    cfg:SetSize(300, 190)
+    cfg:SetPoint("CENTER")
+    cfg:SetFrameStrata("DIALOG")
+    cfg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    cfg:SetBackdropColor(0.05, 0.06, 0.09, 0.95)
+    cfg:SetBackdropBorderColor(0.2, 0.25, 0.35, 1)
+    cfg:SetMovable(true); cfg:EnableMouse(true)
+    cfg:RegisterForDrag("LeftButton")
+    cfg:SetScript("OnDragStart", cfg.StartMoving)
+    cfg:SetScript("OnDragStop", cfg.StopMovingOrSizing)
+    local title = cfg:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOP", 0, -12)
+    title:SetText(T("SpaceSaver settings"))
+    local close = CreateFrame("Button", nil, cfg, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 2, 2)
+    MakeCheck(cfg, -40, "Suggest quests to turn in / abandon", "quests", function() dirty = true end)
+    MakeCheck(cfg, -68, "Warn when bags are full", "warn")
+    MakeCheck(cfg, -96, "Lock position", "locked")
+    local b = CreateFrame("Button", nil, cfg, "UIPanelButtonTemplate")
+    b:SetSize(130, 24); b:SetPoint("BOTTOMLEFT", 14, 14); b:SetText(T("Reset position"))
+    b:SetScript("OnClick", function() db.point = nil; PlaceFrame() end)
+end
+
+---------------------------------------------------------------------
+-- Init / events / slash
+---------------------------------------------------------------------
+local initDone = false
+local function Init()
+    if initDone then return end
+    initDone = true
+    SpaceSaverDB = SpaceSaverDB or {}
+    db = SpaceSaverDB
+    for k, v in pairs(DEFAULTS) do if db[k] == nil then db[k] = v end end
+    BuildFrame()
+    if AddonHub then
+        AddonHub.Register({
+            id = "SpaceSaver", name = "SpaceSaver",
+            icon = "Interface\\Icons\\INV_Misc_Bag_08",
+            isEnabled = function() return frame:IsShown() end,
+            setEnabled = function(on) db.shown = on; frame:SetShown(on); dirty = true end,
+            config = ToggleConfig,
+        })
+    end
+    C_Timer.NewTicker(0.5, function() if dirty and frame:IsShown() then Refresh() end end)
+    print(TITLE .. " " .. T("loaded. /ss toggles the window, /ss config opens settings."))
+end
+
+local lastWarn = 0
+local ev = CreateFrame("Frame")
+ev:SetScript("OnEvent", function(_, event, a1, a2)
+    if event == "ADDON_LOADED" then
+        if a1 == ADDON then Init() end
+    elseif event == "PLAYER_LOGIN" then
+        Init()
+    elseif event == "UI_ERROR_MESSAGE" then
+        if db and db.warn and (a2 == ERR_INV_FULL or a1 == ERR_INV_FULL) and GetTime() - lastWarn > 3 then
+            lastWarn = GetTime()
+            if RaidNotice_AddMessage and RaidWarningFrame then
+                RaidNotice_AddMessage(RaidWarningFrame, T("Your bags are full!"), ChatTypeInfo["RAID_WARNING"])
+            end
+            if frame and not frame:IsShown() then frame:Show() end
+            dirty = true
+        end
+    else
+        dirty = true
+    end
+end)
+for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "QUEST_LOG_UPDATE", "PLAYER_XP_UPDATE",
+    "PLAYER_LEVEL_UP", "MERCHANT_SHOW", "MERCHANT_CLOSED", "UI_ERROR_MESSAGE", "GET_ITEM_INFO_RECEIVED" }) do
+    pcall(ev.RegisterEvent, ev, e)
+end
+
+SLASH_SPACESAVER1 = "/ss"
+SLASH_SPACESAVER2 = "/spacesaver"
+SlashCmdList["SPACESAVER"] = function(msg)
+    if not db then return end
+    local cmd, arg = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
+    cmd = cmd:lower()
+    if cmd == "config" then
+        ToggleConfig()
+    elseif cmd == "slots" and tonumber(arg) then
+        db.slots = math.max(0, math.floor(tonumber(arg)))
+        print(TITLE .. " " .. T("Free-slot threshold is now %d"):format(db.slots)); dirty = true
+    elseif cmd == "xp" and tonumber(arg) then
+        db.xpPct = math.max(0, tonumber(arg))
+        print(TITLE .. " " .. T("Abandon threshold is now %.1f%% of a level"):format(db.xpPct)); dirty = true
+    elseif cmd == "help" or cmd == "?" then
+        print(TITLE .. " " .. T("/ss slots N - highlight the button when N or fewer slots are free; /ss xp P - abandon advice below P% of a level"))
+    else
+        db.shown = not frame:IsShown()
+        frame:SetShown(db.shown); dirty = true
+    end
+end
