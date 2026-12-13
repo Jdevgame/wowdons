@@ -51,6 +51,13 @@ local DEFAULTS = { shown = true, locked = false, quests = true, warn = true, slo
 local db
 
 local function Ctr() return C_Container end
+-- GetItemInfoInstant lives in C_Item on newer clients
+local function InstantInfo(id)
+    local f = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if not f then return nil end
+    return f(id)
+end
+local function ItemClass(id) return select(6, InstantInfo(id)) end
 local function NumSlots(bag) return (Ctr() and Ctr().GetContainerNumSlots or GetContainerNumSlots)(bag) or 0 end
 local function NumFree(bag)
     local f = Ctr() and Ctr().GetContainerNumFreeSlots or GetContainerNumFreeSlots
@@ -100,7 +107,7 @@ local function UsedByQuest(id)
     if IUI_StaticQuests and IUI_StaticQuests[id] then return true end
     local ok, bind = pcall(function() return select(14, GetItemInfo(id)) end)
     if ok and bind == 4 then return true end
-    local ok2, a, b, c, d, e, class = pcall(function() return GetItemInfoInstant(id) end)
+    local ok2, class = pcall(ItemClass, id)
     if ok2 and class == 12 then return true end
     return false
 end
@@ -152,7 +159,7 @@ local function JunkList()
                 elseif price > 0 then
                     if quality == 0 and not noValue and not recipe then
                         entry.tier, entry.reason = 0, T("grey junk")
-                    elseif quality == 1 and not recipe and TIER2_CLASSES[select(6, GetItemInfoInstant(id)) or -1] then
+                    elseif quality == 1 and not recipe and TIER2_CLASSES[ItemClass(id) or -1] then
                         entry.tier, entry.reason = 2, T("common item, nothing needs it")
                     elseif quality and quality <= 2 then
                         entry.tier = 3
