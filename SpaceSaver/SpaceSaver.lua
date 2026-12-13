@@ -526,7 +526,9 @@ local function Refresh()
         local j = list[1]
         Fill(dropRow, T("FIRST TO GO") .. " - " .. j.reason, GREY, j.icon, j.link, j.count, j.value)
         dropRow:ClearAllPoints(); dropRow:SetPoint("TOPLEFT", 8, cursor); cursor = cursor - 38
-        dropBtn:SetText((selling and j.value > 0) and T("Sell junk") or T("Drop junk"))
+        dropBtn:SetText(((selling and j.value > 0) and T("Sell junk") or T("Drop junk")) ..
+            ((j.count > 1) and (": " .. j.count .. "x") or "") ..
+            (j.value > 0 and (" - " .. Money(j.value)) or (" - " .. T("no price"))))
         dropBtn:Enable()
     else
         dropRow:Hide()
