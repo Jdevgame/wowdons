@@ -16,8 +16,15 @@ local T = AddonLang.New({ ru = {
     ["Drop junk"] = "Выбросить хлам",
     ["Sell junk"] = "Продать хлам",
     ["No junk to drop"] = "Хлама нет",
+    ["Nothing to drop"] = "Выбросить нечего",
+    ["What to get rid of (the first one goes first):"] = "Что выбросить (первый уйдёт первым):",
+    ["grey junk"] = "серый хлам",
+    ["quest not in your log"] = "квеста нет в журнале",
+    ["common item, nothing needs it"] = "обычная вещь, никому не нужна",
+    ["no price"] = "без цены",
+    ["Destroy %s?\n%s"] = "Уничтожить %s?\n%s",
     ["Cheapest junk (the first one goes first):"] = "Самый дешёвый хлам (первый уйдёт первым):",
-    ["Never touches items used in recipes or quests."] = "Не трогает предметы для рецептов и квестов.",
+    ["Never touches items used in recipes or quests."] = "Не трогает предметы для рецептов и предметы активных квестов.",
     ["Dropped: %s"] = "Выброшено: %s",
     ["Sold: %s"] = "Продано: %s",
     ["Your bags are full!"] = "Сумки полны!",
@@ -42,7 +49,14 @@ local function Ctr() return C_Container end
 local function NumSlots(bag) return (Ctr() and Ctr().GetContainerNumSlots or GetContainerNumSlots)(bag) or 0 end
 local function NumFree(bag)
     local f = Ctr() and Ctr().GetContainerNumFreeSlots or GetContainerNumFreeSlots
-    return (f(bag)) or 0
+    local n, bagType = f(bag)
+    if bagType and bagType ~= 0 then return 0 end -- quiver / ammo / herb / mining bags can't take ordinary loot
+    return n or 0
+end
+local function IsGeneral(bag)
+    local f = Ctr() and Ctr().GetContainerNumFreeSlots or GetContainerNumFreeSlots
+    local _, bagType = f(bag)
+    return not bagType or bagType == 0
 end
 local function ItemAt(bag, slot)
     if Ctr() and Ctr().GetContainerItemInfo then
@@ -60,8 +74,10 @@ local function UseItem(bag, slot) (Ctr() and Ctr().UseContainerItem or UseContai
 local function BagCounts()
     local free, total = 0, 0
     for bag = 0, (NUM_BAG_SLOTS or 4) do
-        total = total + NumSlots(bag)
-        free = free + NumFree(bag)
+        if IsGeneral(bag) then
+            total = total + NumSlots(bag)
+            free = free + NumFree(bag)
+        end
     end
     return free, total
 end
@@ -79,26 +95,69 @@ local function UsedByQuest(id)
     if IUI_StaticQuests and IUI_StaticQuests[id] then return true end
     local ok, bind = pcall(function() return select(14, GetItemInfo(id)) end)
     if ok and bind == 4 then return true end
-    local ok2, _, _, _, _, _, class = pcall(function() return GetItemInfoInstant(id) end)
+    local ok2, a, b, c, d, e, class = pcall(function() return GetItemInfoInstant(id) end)
     if ok2 and class == 12 then return true end
     return false
 end
 
--- sorted list of candidates { bag, slot, link, icon, count, value }, cheapest first
+-- titles of quests currently in the log
+local function ActiveTitles()
+    local t = {}
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        for i = 1, (C_QuestLog.GetNumQuestLogEntries() or 0) do
+            local info = C_QuestLog.GetInfo(i)
+            if info and not info.isHeader and info.title then t[info.title] = true end
+        end
+    end
+    return t
+end
+-- true when the item is a quest item whose quests are all missing from the log (and known in the database)
+local function OrphanQuestItem(id, active)
+    local q = IUI_StaticQuests and IUI_StaticQuests[id]
+    if not q then return false end
+    for _, entry in ipairs(q) do
+        local name = entry:gsub("%s*%(%d+%)$", "")
+        if active[name] then return false end
+    end
+    return true
+end
+local TIER2_CLASSES = { [2] = true, [4] = true, [5] = true, [7] = true, [15] = true, [16] = true }
+
+-- Candidates to get rid of, best first: { bag, slot, link, icon, count, value, tier, reason }
+--  tier 0: grey junk with a vendor price (cheapest first)
+--  tier 1: quest items whose quest is not in your log (cannot be sold, only destroyed)
+--  tier 2: cheapest white gear / goods that no recipe or quest needs
 local function JunkList()
     local list = {}
+    local active = ActiveTitles()
     for bag = 0, (NUM_BAG_SLOTS or 4) do
         for slot = 1, NumSlots(bag) do
             local id, count, link, icon, quality, noValue = ItemAt(bag, slot)
-            if id and quality == 0 and not noValue and not UsedByRecipe(id) and not UsedByQuest(id) then
+            if id and not UsedByRecipe(id) then
                 local price = select(11, GetItemInfo(link or id)) or 0
-                if price > 0 then
-                    list[#list + 1] = { bag = bag, slot = slot, link = link, icon = icon, count = count, value = price * count }
+                local value = price * count
+                local entry = { bag = bag, slot = slot, link = link, icon = icon, count = count, value = value }
+                local isQuest = UsedByQuest(id)
+                if quality == 0 and not noValue and price > 0 and not isQuest then
+                    entry.tier, entry.reason = 0, T("grey junk")
+                    list[#list + 1] = entry
+                elseif isQuest then
+                    if OrphanQuestItem(id, active) then
+                        entry.tier, entry.reason = 1, T("quest not in your log")
+                        list[#list + 1] = entry
+                    end
+                elseif quality == 1 and price > 0 then
+                    local _, _, _, _, _, class = GetItemInfoInstant(id)
+                    if TIER2_CLASSES[class] then
+                        entry.tier, entry.reason = 2, T("common item, nothing needs it")
+                        list[#list + 1] = entry
+                    end
                 end
             end
         end
     end
     table.sort(list, function(a, b)
+        if a.tier ~= b.tier then return a.tier < b.tier end
         if a.value ~= b.value then return a.value < b.value end
         if a.bag ~= b.bag then return a.bag > b.bag end
         return a.slot > b.slot
@@ -126,8 +185,11 @@ end
 local function RewardXP(questID)
     local f = (C_QuestLog and C_QuestLog.GetQuestLogRewardXP) or GetQuestLogRewardXP
     if not f then return nil end
+    local prev = C_QuestLog.GetSelectedQuest and C_QuestLog.GetSelectedQuest()
+    if C_QuestLog.SetSelectedQuest then pcall(C_QuestLog.SetSelectedQuest, questID) end
     local ok, v = pcall(f, questID)
-    if ok and type(v) == "number" then return v end
+    if prev and C_QuestLog.SetSelectedQuest then pcall(C_QuestLog.SetSelectedQuest, prev) end
+    if ok and type(v) == "number" and v > 0 then return v end
     return nil
 end
 local function Maxed()
@@ -187,6 +249,7 @@ StaticPopupDialogs["SPACESAVER_ABANDON"] = {
 local frame, dropBtn, rows, header, empty
 local ROW_H, MAX_ROWS = 34, 6
 local dirty, flashUntil = true, 0
+local lastErr
 
 local function FontPath()
     if AddonLang.Get() == "ru" then return "Fonts\\ARIALN.TTF" end
@@ -254,33 +317,45 @@ local function BuildFrame()
     dropBtn:SetNormalFontObject(GameFontNormal)
     dropBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine(T("Cheapest junk (the first one goes first):"), 1, 0.82, 0)
+        GameTooltip:AddLine(T("What to get rid of (the first one goes first):"), 1, 0.82, 0)
         local list = JunkList()
         if #list == 0 then GameTooltip:AddLine(T("No junk to drop"), 0.7, 0.7, 0.7) end
         for i = 1, math.min(#list, 6) do
             local j = list[i]
-            GameTooltip:AddLine(((j.count > 1) and (j.count .. "x ") or "") .. (j.link or "?") .. "  " .. Money(j.value), 1, 1, 1)
+            GameTooltip:AddLine(((j.count > 1) and (j.count .. "x ") or "") .. (j.link or "?") .. "  " .. (j.value > 0 and Money(j.value) or T("no price")) .. "  |cff9aa5b1(" .. j.reason .. ")|r", 1, 1, 1)
         end
         GameTooltip:AddLine(T("Never touches items used in recipes or quests."), 0.5, 0.8, 0.5, true)
         GameTooltip:Show()
     end)
     dropBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    dropBtn:SetScript("OnClick", function()
-        local list = JunkList()
-        local j = list[1]
-        if not j then dirty = true; return end
+    local function Remove(j)
         if CursorHasItem and CursorHasItem() then ClearCursor() end
-        if MerchantFrame and MerchantFrame:IsShown() then
+        if MerchantFrame and MerchantFrame:IsShown() and j.value > 0 then
             UseItem(j.bag, j.slot)
             print(TITLE .. " " .. T("Sold: %s"):format((j.link or "?") .. " " .. Money(j.value)))
         else
             Pickup(j.bag, j.slot)
             if CursorHasItem and CursorHasItem() then
                 DeleteCursorItem()
-                print(TITLE .. " " .. T("Dropped: %s"):format((j.link or "?") .. " " .. Money(j.value)))
+                print(TITLE .. " " .. T("Dropped: %s"):format((j.link or "?") .. (j.value > 0 and (" " .. Money(j.value)) or "")))
             end
         end
         dirty = true
+    end
+    StaticPopupDialogs["SPACESAVER_DROP"] = {
+        text = "%s", button1 = YES, button2 = NO,
+        timeout = 0, whileDead = true, hideOnEscape = true,
+        OnAccept = function(_, data) if data then Remove(data) end end,
+    }
+    dropBtn:SetScript("OnClick", function()
+        local ok, list = pcall(JunkList)
+        local j = ok and list[1]
+        if not j then dirty = true; return end
+        if j.tier == 0 then
+            Remove(j)
+        else
+            StaticPopup_Show("SPACESAVER_DROP", T("Destroy %s?\n%s"):format(j.link or "?", j.reason), nil, j)
+        end
     end)
 
     PlaceFrame()
@@ -295,7 +370,8 @@ local function Refresh()
     local full = free <= db.slots
     if free == 0 then header:SetTextColor(1, 0.3, 0.3) elseif full then header:SetTextColor(1, 0.8, 0.2) else header:SetTextColor(0.5, 0.9, 0.5) end
 
-    local advice = QuestAdvice()
+    local okA, advice = pcall(QuestAdvice)
+    if not okA then lastErr = tostring(advice); advice = {} end
     local shown = math.min(#advice, MAX_ROWS)
     for i = 1, MAX_ROWS do
         local r, a = rows[i], advice[i]
@@ -320,16 +396,18 @@ local function Refresh()
     local y = -24 - math.max(shown, 1) * ROW_H + (shown == 0 and 8 or 0)
     dropBtn:ClearAllPoints()
     dropBtn:SetPoint("TOPLEFT", 8, y - 4)
+    frame:SetHeight(-y + 28 + 14)
 
-    local list = JunkList()
+    local okJ, list = pcall(JunkList)
+    if not okJ then lastErr = tostring(list); list = {} end
     local selling = MerchantFrame and MerchantFrame:IsShown()
-    local label = selling and T("Sell junk") or T("Drop junk")
+    local label = (selling and list[1] and list[1].value > 0) and T("Sell junk") or T("Drop junk")
     if #list > 0 then
         local j = list[1]
         dropBtn:SetText(label .. ": " .. ((j.count > 1) and (j.count .. "x ") or "") .. (GetItemInfo(j.link) or "?"))
         dropBtn:Enable()
     else
-        dropBtn:SetText(T("No junk to drop"))
+        dropBtn:SetText(T("Nothing to drop"))
         dropBtn:Disable()
     end
     local fs = dropBtn:GetFontString()
@@ -441,6 +519,8 @@ SlashCmdList["SPACESAVER"] = function(msg)
     elseif cmd == "xp" and tonumber(arg) then
         db.xpPct = math.max(0, tonumber(arg))
         print(TITLE .. " " .. T("Abandon threshold is now %.1f%% of a level"):format(db.xpPct)); dirty = true
+    elseif cmd == "debug" then
+        print(TITLE .. " last error: " .. tostring(lastErr))
     elseif cmd == "help" or cmd == "?" then
         print(TITLE .. " " .. T("/ss slots N - highlight the button when N or fewer slots are free; /ss xp P - abandon advice below P% of a level"))
     else

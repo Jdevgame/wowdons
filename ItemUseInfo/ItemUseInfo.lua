@@ -17,6 +17,7 @@ local T = AddonLang.New({ ru = {
     ["Quest ready"] = "Квест готов",
     ["quest item, keep it (quest not in the database)"] = "квестовый предмет, оставь (квеста нет в базе)",
     ["hand it in, keep the item until then"] = "сдай его, предмет пока оставь",
+    ["No active quest needs it - a vendor will not buy it, destroy it if you need the space (only useful if you take the quest later)"] = "Активного квеста на него нет - торговец не купит, можно уничтожить, если нужно место (пригодится, только если возьмёшь квест позже)",
     ["No active quest needs it - safe to sell (only useful if you take the quest later)"] = "Активного квеста на него нет - можно продать (пригодится, только если возьмёшь квест позже)",
     ["enabled"] = "включён",
     ["disabled"] = "выключен",
@@ -481,6 +482,8 @@ local function Process(tt, data)
         local v
         if verdict == "keep" then v = "|cffffd24d" .. T("DO NOT SELL") .. "|r |cffb0b0c0- " .. T("an active quest needs it") .. "|r"
         elseif verdict == "turnin" then v = "|cff5cff8a" .. T("Quest ready") .. "|r |cffb0b0c0- " .. T("hand it in, keep the item until then") .. "|r"
+        elseif (select(11, GetItemInfo(itemID)) or 0) == 0 then
+            v = "|cff9a9aa8" .. T("No active quest needs it - a vendor will not buy it, destroy it if you need the space (only useful if you take the quest later)") .. "|r"
         else v = "|cff9a9aa8" .. T("No active quest needs it - safe to sell (only useful if you take the quest later)") .. "|r" end
         tt:AddLine(v, 1, 1, 1, true)
         added = true
