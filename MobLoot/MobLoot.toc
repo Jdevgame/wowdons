@@ -1,0 +1,13 @@
+## Interface: 16001, 120000, 110207
+## Title: MobLoot
+## Notes: Shows in the mob tooltip what it drops and how often - learned from your own kills.
+## Author: Jdevgame
+## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
+## IconTexture: Interface\Icons\INV_Misc_Bag_10
+## OptionalDeps: AddonHub
+## Version: 1.1.1
+## SavedVariables: MobLootDB
+
+Lang.lua
+MobLoot.lua
+VersionCheck.lua

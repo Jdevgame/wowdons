@@ -30,6 +30,10 @@ local T = AddonLang.New({ ru = {
     ["Skip this stop"] = "Пропустить точку",
     ["Rebuild route"] = "Пересчитать маршрут",
     ["loaded. /qr turns it on/off, /qr config opens settings."] = "загружен. /qr включает и выключает, /qr config - настройки.",
+    ["Previous stop (go back along the route)"] = "Назад: вернуться к прошлой точке маршрута",
+    ["Skip to the next stop"] = "Вперёд: пропустить точку",
+    ["No earlier stop to go back to"] = "Нет прошлой точки, к которой можно вернуться",
+    ["Going back to: %s"] = "Возвращаемся к: %s",
     ["shown"] = "показан",
     ["hidden"] = "скрыт",
 } })
@@ -50,6 +54,8 @@ local dirty = true
 local markerKey, markerPlaced
 local flashUntil = 0
 local hold -- { id, done }: we reached this stop and wait until the quest there is finished or skipped
+local history = {} -- ids of stops we left (skipped or reached), newest last: "back" walks through them
+local pinned       -- id of a stop the player picked with "back": it becomes the next destination
 
 ---------------------------------------------------------------------
 -- Quest data (all calls guarded: the client API differs between builds)
@@ -203,6 +209,7 @@ local totalYards = 0
 local function Rebuild()
     dirty = false
     local mapID = CurrentMap()
+    if mapID ~= routeMap then wipe(history); pinned = nil end -- another zone: old stops mean nothing
     routeMap = mapID
     if not mapID then route, current = {}, 1; return end
     local stops = GatherStops(mapID)
@@ -223,6 +230,18 @@ local function Rebuild()
                 break
             end
         end
+    end
+    if pinned then -- a stop picked with "back" goes first
+        local found
+        for i, st in ipairs(route) do
+            if st.id == pinned then
+                table.remove(route, i)
+                table.insert(route, 1, st)
+                found = true
+                break
+            end
+        end
+        if not found then pinned = nil end -- the quest is gone (handed in / abandoned)
     end
     local keyParts = {}
     for _, s in ipairs(stops) do keyParts[#keyParts + 1] = s.id .. (s.done and "d" or "") end
@@ -504,9 +523,39 @@ end
 ---------------------------------------------------------------------
 -- Arrow frame
 ---------------------------------------------------------------------
+local function Remember(id)
+    if not id then return end
+    for i = #history, 1, -1 do if history[i] == id then table.remove(history, i) end end
+    history[#history + 1] = id
+    while #history > 30 do table.remove(history, 1) end
+end
+
 local function Skip()
     local s = route[current]
-    if s then visited[s.id] = GetTime() + SKIP_SECONDS; hold = nil; dirty = true end
+    if s then
+        Remember(s.id)
+        if pinned == s.id then pinned = nil end
+        visited[s.id] = GetTime() + SKIP_SECONDS; hold = nil; dirty = true
+    end
+end
+
+-- Go back along the route: the most recent stop we left becomes the next destination
+local function GoBack()
+    local cur = route[current]
+    local tried = 0
+    while #history > 0 and tried < 30 do
+        tried = tried + 1
+        local id = table.remove(history)
+        if not (cur and cur.id == id) then
+            pinned = id
+            visited[id] = nil
+            hold = nil
+            dirty = true
+            -- the stop is looked up after the rebuild; the title is shown by the arrow itself
+            return
+        end
+    end
+    pcall(print, TITLE .. ": " .. T("No earlier stop to go back to"))
 end
 
 local function ShowTooltip(self)
@@ -521,6 +570,7 @@ local function ShowTooltip(self)
         GameTooltip:AddLine(T("Total: about %d yd"):format(totalYards), 0.6, 0.6, 0.7)
     end
     GameTooltip:AddLine(T("Right-click: skip this stop"), 0.6, 0.6, 0.6)
+    GameTooltip:AddLine("< / >  " .. T("Previous stop (go back along the route)"), 0.6, 0.6, 0.6)
     GameTooltip:AddLine(T("Drag to move"), 0.6, 0.6, 0.6)
     GameTooltip:Show()
 end
@@ -575,6 +625,23 @@ local function CreateFrameUI()
         fs:SetShadowOffset(1, -1)
         fs:SetShadowColor(0, 0, 0, 1)
     end
+
+    local function NavBtn(text, x, tip, fn)
+        local b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+        b:SetSize(22, 18)
+        b:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", x, 5)
+        b:SetText(text)
+        b:SetScript("OnClick", fn)
+        b:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine(T(tip), 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        return b
+    end
+    NavBtn(">", -6, "Skip to the next stop", Skip)
+    NavBtn("<", -30, "Previous stop (go back along the route)", GoBack)
 
     frame:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
     frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); SavePos() end)
@@ -639,6 +706,8 @@ local function CreateFrameUI()
         if facing then arrow:SetRotation(atan2(-dx, -dy) - facing) end
         if d < ARRIVE then
             hold = { id = s.id, done = s.done }
+            Remember(s.id)
+            if pinned == s.id then pinned = nil end
             if db.alert then
                 flashUntil = GetTime() + 2
                 pcall(PlaySound, (SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_COMPLETE) or 619)
@@ -769,8 +838,10 @@ SlashCmdList["QUESTROUTE"] = function(msg)
     msg = (msg or ""):lower():match("^%s*(%S*)") or ""
     if msg == "config" then
         ToggleConfig()
-    elseif msg == "skip" then
+    elseif msg == "skip" or msg == "next" then
         Skip()
+    elseif msg == "back" or msg == "prev" then
+        GoBack()
     elseif msg == "refresh" then
         wipe(visited); hold = nil; dirty = true
     elseif msg == "debug" then

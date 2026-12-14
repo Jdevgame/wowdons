@@ -8,6 +8,10 @@ local T = AddonLang.New({ ru = {
     ["Kills left"] = "Убийств до уровня",
     ["Quests left"] = "Квестов до уровня",
     ["Sources"] = "Источники",
+    ["Ready here"] = "Готово к сдаче здесь",
+    ["of the level"] = "уровня",
+    ["No quests ready to turn in here"] = "Готовых к сдаче квестов здесь нет",
+    ["Reward unknown for %d"] = "награда неизвестна у %d",
     ["kills"] = "убийства",
     ["quests"] = "квесты",
     ["other"] = "прочее",
@@ -40,6 +44,7 @@ local events = {}            -- { t, xp } rolling gains
 local totalXP, killXP, questXP, killCount, questCount = 0, 0, 0, 0, 0
 local recentKills, recentQuests = {}, {}   -- last xp values, for averages
 local lastXP, lastMax
+local readyCount, readyXP, readyUnknown, readyDirty = 0, 0, 0, true
 
 local function Num(n)
     n = math.floor(n + 0.5)
@@ -84,6 +89,50 @@ local function KillXPFromMessage(msg)
     return tonumber(msg:match("(%d+)%s+[Ee]xperience")) or tonumber(msg:match("(%d+)"))
 end
 
+-- completed quests in this zone (log header = zone name, or the quest is on this map) and their XP
+local function QuestRewardXP(questID)
+    local f = (C_QuestLog and C_QuestLog.GetQuestLogRewardXP) or GetQuestLogRewardXP
+    if not f then return nil end
+    local prev = C_QuestLog.GetSelectedQuest and C_QuestLog.GetSelectedQuest()
+    if C_QuestLog.SetSelectedQuest then pcall(C_QuestLog.SetSelectedQuest, questID) end
+    local ok, v = pcall(f, questID)
+    if prev and C_QuestLog.SetSelectedQuest then pcall(C_QuestLog.SetSelectedQuest, prev) end
+    if ok and type(v) == "number" and v > 0 then return v end
+    return nil
+end
+
+local function ScanReady()
+    readyDirty = false
+    readyCount, readyXP, readyUnknown = 0, 0, 0
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo and C_QuestLog.IsComplete) then return end
+    local zones = {}
+    for _, z in ipairs({ GetRealZoneText and GetRealZoneText() or "", GetZoneText and GetZoneText() or "" }) do
+        if z ~= "" then zones[z] = true end
+    end
+    local onMap = {}
+    local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if mapID and C_QuestLog.GetQuestsOnMap then
+        local ok, list = pcall(C_QuestLog.GetQuestsOnMap, mapID)
+        if ok and type(list) == "table" then
+            for _, q in ipairs(list) do onMap[q.questID or q] = true end
+        end
+    end
+    local header
+    for i = 1, (C_QuestLog.GetNumQuestLogEntries() or 0) do
+        local info = C_QuestLog.GetInfo(i)
+        if info then
+            if info.isHeader then
+                header = info.title
+            elseif info.questID and not info.isHidden and C_QuestLog.IsComplete(info.questID)
+                and ((header and zones[header]) or onMap[info.questID]) then
+                readyCount = readyCount + 1
+                local xp = QuestRewardXP(info.questID)
+                if xp then readyXP = readyXP + xp else readyUnknown = readyUnknown + 1 end
+            end
+        end
+    end
+end
+
 ---------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------
@@ -101,7 +150,7 @@ end
 
 local function BuildFrame()
     frame = CreateFrame("Frame", "XPTrackerFrame", UIParent, "BackdropTemplate")
-    frame:SetSize(250, 104)
+    frame:SetSize(250, 122)
     frame:SetFrameStrata("MEDIUM")
     frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
     frame:SetBackdropColor(0.05, 0.06, 0.09, 0.85)
@@ -127,7 +176,7 @@ local function BuildFrame()
     frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     lines = {}
-    for i = 1, 5 do
+    for i = 1, 6 do
         local fs = frame:CreateFontString(nil, "OVERLAY")
         fs:SetPoint("TOPLEFT", 8, -6 - (i - 1) * 18)
         fs:SetWidth(236); fs:SetJustifyH("LEFT"); fs:SetWordWrap(false)
@@ -141,10 +190,11 @@ end
 local function Refresh()
     if not frame or not frame:IsShown() then return end
     local now = GetTime()
+    if readyDirty then pcall(ScanReady) end
     local maxLvl = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60
     if UnitLevel("player") >= maxLvl then
         lines[1]:SetText("|cff9aa5b1" .. T("Max level reached") .. "|r")
-        for i = 2, 5 do lines[i]:SetText("") end
+        for i = 2, 6 do lines[i]:SetText("") end
         return
     end
     -- rate over the rolling window
@@ -161,6 +211,14 @@ local function Refresh()
 
     local cur, max = UnitXP("player"), UnitXPMax("player")
     local left = max - cur
+    if readyCount > 0 then
+        local pct = max > 0 and math.floor(readyXP / max * 100 + 0.5) or 0
+        local txt = "|cff5cff8a" .. T("Ready here") .. ":|r " .. readyCount .. " (+" .. Num(readyXP) .. " XP, " .. pct .. "% " .. T("of the level") .. ")"
+        if readyUnknown > 0 then txt = txt .. " |cff9aa5b1" .. T("Reward unknown for %d"):format(readyUnknown) .. "|r" end
+        lines[6]:SetText(txt)
+    else
+        lines[6]:SetText("|cff9aa5b1" .. T("No quests ready to turn in here") .. "|r")
+    end
     if not rate then
         lines[1]:SetText("|cff5ec8ff" .. T("Experience") .. "|r  |cff9aa5b1" .. T("Waiting for the first experience...") .. "|r")
         lines[2]:SetText(T("XP left") .. ": " .. Num(left))
@@ -267,6 +325,9 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
         Init()
     elseif not db then
         return
+    elseif event == "QUEST_LOG_UPDATE" or event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED"
+        or event == "PLAYER_ENTERING_WORLD" then
+        readyDirty = true
     elseif event == "PLAYER_XP_UPDATE" then
         local cur, max = UnitXP("player"), UnitXPMax("player")
         local gain
@@ -284,7 +345,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
     end
 end)
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_XP_UPDATE", "CHAT_MSG_COMBAT_XP_GAIN",
-    "QUEST_TURNED_IN", "PLAYER_LEVEL_UP" }) do
+    "QUEST_TURNED_IN", "PLAYER_LEVEL_UP", "QUEST_LOG_UPDATE", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "PLAYER_ENTERING_WORLD" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 
