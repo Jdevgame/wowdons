@@ -1,0 +1,13 @@
+## Interface: 16001, 120000, 110207
+## Title: Advanced Quest Manager
+## Notes: Manage your quest log in bulk: see quests with items in your bags, group them by zone, sort, abandon many at once, track or untrack all.
+## Author: Jdevgame
+## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
+## IconTexture: Interface\Icons\INV_Misc_Book_08
+## OptionalDeps: AddonHub
+## Version: 1.1.0
+## SavedVariables: AdvancedQuestManagerDB
+
+Lang.lua
+AdvancedQuestManager.lua
+VersionCheck.lua

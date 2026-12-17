@@ -11,6 +11,10 @@ local T = AddonLang.New({ ru = {
     ["...and %d more"] = "...и ещё %d",
     ["MobLoot settings"] = "Настройки MobLoot",
     ["Show drops in the mob tooltip"] = "Показывать дроп в подсказке монстра",
+    ["Show the mob tooltip at a fixed place"] = "Подсказка монстра в выбранном месте (двигайте рамку-образец)",
+    ["Mob tooltip goes here (drag me)"] = "Подсказка появится здесь (перетащите)",
+    ["Sample item"] = "Пример предмета",
+    ["Sample material"] = "Пример материала",
     ["Hide grey items"] = "Не показывать серые предметы",
     ["Lines in the tooltip: %d"] = "Строк в подсказке: %d",
     ["Forget all collected data"] = "Забыть все собранные данные",
@@ -22,7 +26,7 @@ local T = AddonLang.New({ ru = {
 } })
 
 local TITLE = "|cffe0a040MobLoot|r"
-local DEFAULTS = { show = true, top = 6, hideGrey = false }
+local DEFAULTS = { show = true, top = 6, hideGrey = false, anchor = false }
 local db
 
 local seenKill = {}   -- GUIDs already counted as a kill (session only)
@@ -149,7 +153,8 @@ local function Pct(c, k)
     return ("%.1f%%"):format(p)
 end
 
-local function Section(tt, title, tbl, total, count)
+-- lines for one mob: { left, right } (right is nil for plain lines, left == " " is a spacer)
+local function Section(out, title, tbl, total, count)
     local list = {}
     for itemID, it in pairs(tbl) do
         if not (db.hideGrey and it.col == "9d9d9d") then list[#list + 1] = { id = itemID, it = it } end
@@ -160,15 +165,129 @@ local function Section(tt, title, tbl, total, count)
         return (a.it.n or "") < (b.it.n or "")
     end)
     local k = math.max(total, 1)
-    tt:AddLine(" ")
-    tt:AddLine("|cffe0a040" .. title .. "|r  |cff8a8a99(" .. count .. ": " .. total .. ")|r")
+    out[#out + 1] = { " " }
+    out[#out + 1] = { "|cffe0a040" .. title .. "|r  |cff8a8a99(" .. count .. ": " .. total .. ")|r" }
     for i = 1, math.min(#list, db.top) do
         local e = list[i]
         local extra = e.it.q > e.it.c and (" |cff8a8a99x" .. ("%.1f"):format(e.it.q / e.it.c) .. "|r") or ""
-        tt:AddDoubleLine("|cff" .. (e.it.col or "ffffff") .. (e.it.n or ("item:" .. e.id)) .. "|r" .. extra,
-            "|cffffffff" .. Pct(e.it.c, k) .. "|r")
+        out[#out + 1] = { "|cff" .. (e.it.col or "ffffff") .. (e.it.n or ("item:" .. e.id)) .. "|r" .. extra,
+            "|cffffffff" .. Pct(e.it.c, k) .. "|r" }
     end
-    if #list > db.top then tt:AddLine("|cff8a8a99" .. T("...and %d more"):format(#list - db.top) .. "|r") end
+    if #list > db.top then out[#out + 1] = { "|cff8a8a99" .. T("...and %d more"):format(#list - db.top) .. "|r" } end
+end
+
+local function MobLines(m)
+    local out = {}
+    if next(m.it) then
+        Section(out, T("Drops"), m.it, m.k, T("kills"))
+    elseif m.k > 0 and not (m.sk and next(m.sk)) then
+        out[#out + 1] = { " " }
+        out[#out + 1] = { "|cffe0a040" .. T("Drops") .. "|r  |cff8a8a99(" .. T("kills") .. ": " .. m.k .. ")|r" }
+        out[#out + 1] = { "|cff8a8a99" .. T("No drop data yet - kill it and loot it") .. "|r" }
+    end
+    if m.sk and next(m.sk) then
+        Section(out, T("Gathered from it"), m.sk, m.sn or 1, T("skinned"))
+    end
+    return out
+end
+
+---------------------------------------------------------------------
+-- Movable window (optional)
+---------------------------------------------------------------------
+local win, winRows = nil, {}
+local winGUID
+local function WinFont(fs, size)
+    local path = (AddonLang.Get() == "ru") and "Fonts\\ARIALN.TTF" or select(1, GameFontNormal:GetFont())
+    fs:SetFont(path, size, "")
+end
+
+local function PlaceWin()
+    win:ClearAllPoints()
+    local p = db.apoint
+    if p then win:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p[1], p[2]) else win:SetPoint("RIGHT", UIParent, "RIGHT", -60, 0) end
+end
+
+local function BuildWin()
+    win = CreateFrame("Frame", "MobLootWindow", UIParent, "BackdropTemplate")
+    win:SetSize(250, 40)
+    win:SetFrameStrata("MEDIUM")
+    win:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    win:SetBackdropColor(0.05, 0.06, 0.09, 0.85)
+    win:SetBackdropBorderColor(0.2, 0.25, 0.35, 1)
+    win:SetMovable(true); win:SetClampedToScreen(true); win:EnableMouse(true)
+    win:RegisterForDrag("LeftButton")
+    win:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    win:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        db.apoint = { self:GetLeft(), self:GetTop() } -- the mob tooltip's top-left corner goes here
+    end)
+    win.title = win:CreateFontString(nil, "OVERLAY")
+    win.title:SetPoint("TOPLEFT", 8, -6)
+    WinFont(win.title, 12)
+    PlaceWin()
+    win:Hide()
+end
+
+local cfg -- settings window (created below)
+
+local function SampleLines()
+    return {
+        { " " },
+        { "|cffe0a040" .. T("Drops") .. "|r  |cff8a8a99(" .. T("kills") .. ": 20)|r" },
+        { "|cff1eff00" .. T("Sample item") .. "|r", "|cffffffff45%|r" },
+        { "|cffffffff" .. T("Sample item") .. " 2|r", "|cffffffff12%|r" },
+        { " " },
+        { "|cffe0a040" .. T("Gathered from it") .. "|r  |cff8a8a99(" .. T("skinned") .. ": 8)|r" },
+        { "|cffffffff" .. T("Sample material") .. "|r", "|cffffffff88%|r" },
+    }
+end
+
+local function RenderLines(lines, name)
+    if not win then BuildWin() end
+    win.title:SetText("|cffe0a040" .. (name or "MobLoot") .. "|r")
+    local y = -24
+    for i, ln in ipairs(lines) do
+        local row = winRows[i]
+        if not row then
+            row = { l = win:CreateFontString(nil, "OVERLAY"), r = win:CreateFontString(nil, "OVERLAY") }
+            WinFont(row.l, 11); WinFont(row.r, 11)
+            row.l:SetJustifyH("LEFT"); row.r:SetJustifyH("RIGHT")
+            row.l:SetWordWrap(false)
+            winRows[i] = row
+        end
+        row.l:ClearAllPoints(); row.r:ClearAllPoints()
+        row.l:SetPoint("TOPLEFT", 8, y)
+        row.l:SetWidth(ln[2] and 180 or 234)
+        row.r:SetPoint("TOPRIGHT", -8, y)
+        row.l:SetText(ln[1] == " " and "" or ln[1])
+        row.r:SetText(ln[2] or "")
+        row.l:Show(); row.r:Show()
+        y = y - (ln[1] == " " and 6 or 15)
+    end
+    for i = #lines + 1, #winRows do winRows[i].l:Hide(); winRows[i].r:Hide() end
+    win:SetHeight(-y + 8)
+    win:Show()
+end
+
+-- the marker is only shown while the settings are open: drag it where the mob tooltip should appear
+local function UpdateWin()
+    if not db then return end
+    if cfg and cfg:IsShown() then
+        RenderLines(SampleLines(), T("Mob tooltip goes here (drag me)"))
+    elseif win then
+        win:Hide()
+    end
+end
+
+-- the game's own tooltip is moved to the chosen place (no second frame)
+local function HookAnchor()
+    if not hooksecurefunc then return end
+    hooksecurefunc("GameTooltip_SetDefaultAnchor", function(tt)
+        if db and db.anchor and db.apoint and tt == GameTooltip then
+            tt:ClearAllPoints()
+            tt:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", db.apoint[1], db.apoint[2])
+        end
+    end)
 end
 
 local function AddDrops(tt, guid)
@@ -177,18 +296,12 @@ local function AddDrops(tt, guid)
     if not id then return end
     local m = db.mobs[id]
     if not m then return end
-    local before = tt:NumLines()
-    if next(m.it) then
-        Section(tt, T("Drops"), m.it, m.k, T("kills"))
-    elseif m.k > 0 and not (m.sk and next(m.sk)) then
-        tt:AddLine(" ")
-        tt:AddLine("|cffe0a040" .. T("Drops") .. "|r  |cff8a8a99(" .. T("kills") .. ": " .. m.k .. ")|r")
-        tt:AddLine("|cff8a8a99" .. T("No drop data yet - kill it and loot it") .. "|r")
+    local lines = MobLines(m)
+    if #lines == 0 then return end
+    for _, ln in ipairs(lines) do
+        if ln[2] then tt:AddDoubleLine(ln[1], ln[2]) else tt:AddLine(ln[1]) end
     end
-    if m.sk and next(m.sk) then
-        Section(tt, T("Gathered from it"), m.sk, m.sn or 1, T("skinned"))
-    end
-    if tt:NumLines() ~= before then tt:Show() end
+    tt:Show()
 end
 
 -- The tooltip is filled one frame later from our own timer: doing it inside the game's tooltip
@@ -228,11 +341,10 @@ end
 ---------------------------------------------------------------------
 -- Settings
 ---------------------------------------------------------------------
-local cfg
 local function ToggleConfig()
-    if cfg then cfg:SetShown(not cfg:IsShown()); return end
+    if cfg then cfg:SetShown(not cfg:IsShown()); UpdateWin(); return end
     cfg = CreateFrame("Frame", "MobLootConfig", UIParent, "BackdropTemplate")
-    cfg:SetSize(320, 220)
+    cfg:SetSize(320, 290)
     cfg:SetPoint("CENTER")
     cfg:SetFrameStrata("DIALOG")
     cfg:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
@@ -245,17 +357,19 @@ local function ToggleConfig()
     local title = cfg:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOP", 0, -12); title:SetText(T("MobLoot settings"))
     local close = CreateFrame("Button", nil, cfg, "UIPanelCloseButton"); close:SetPoint("TOPRIGHT", 2, 2)
+    cfg:SetScript("OnHide", function() pcall(UpdateWin) end)
 
-    local function Check(y, label, key)
+    local function Check(y, label, key, onChange)
         local cb = CreateFrame("CheckButton", nil, cfg, "UICheckButtonTemplate")
         cb:SetPoint("TOPLEFT", 14, y)
         cb.text = cb.text or cb.Text
         if cb.text then cb.text:SetText(T(label)) end
         cb:SetChecked(db[key] and true or false)
-        cb:SetScript("OnClick", function(self) db[key] = self:GetChecked() and true or false end)
+        cb:SetScript("OnClick", function(self) db[key] = self:GetChecked() and true or false; if onChange then onChange() end end)
     end
     Check(-40, "Show drops in the mob tooltip", "show")
     Check(-68, "Hide grey items", "hideGrey")
+    Check(-150, "Show the mob tooltip at a fixed place", "anchor")
 
     local topText = cfg:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     topText:SetPoint("TOPLEFT", 20, -106)
@@ -269,7 +383,7 @@ local function ToggleConfig()
     Step("-", 220, -1); Step("+", 252, 1)
 
     local count = cfg:CreateFontString(nil, "OVERLAY", "GameFontDisable")
-    count:SetPoint("TOPLEFT", 20, -140)
+    count:SetPoint("TOPLEFT", 20, -134)
     local n = 0
     for _ in pairs(db.mobs) do n = n + 1 end
     count:SetText(T("Mobs known: %d"):format(n))
@@ -281,6 +395,7 @@ local function ToggleConfig()
         count:SetText(T("Mobs known: %d"):format(0))
         print(TITLE .. ": " .. T("Data erased"))
     end)
+    UpdateWin() -- show the sample window right away (the first opening used to skip this)
 end
 
 ---------------------------------------------------------------------
@@ -298,6 +413,7 @@ local function Init()
         if m.sk and m.it then for id in pairs(m.sk) do m.it[id] = nil end end
     end
     HookTooltip()
+    HookAnchor()
     if AddonHub then
         AddonHub.Register({
             id = "MobLoot", name = "MobLoot",

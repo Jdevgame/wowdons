@@ -1,0 +1,13 @@
+## Interface: 16001, 120000, 110207
+## Title: Visual Motions
+## Notes: Shows a glowing, slowly fading indicator on screen when someone emotes at you (wave, bow, kiss, hug...).
+## Author: Jdevgame
+## X-Website: https://github.com/Jdevgame/wowdons/releases/latest
+## IconTexture: Interface\Icons\INV_Misc_Note_01
+## OptionalDeps: AddonHub
+## Version: 1.0.0
+## SavedVariables: VisualMotionsDB
+
+Lang.lua
+VisualMotions.lua
+VersionCheck.lua
